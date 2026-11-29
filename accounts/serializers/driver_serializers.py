@@ -31,7 +31,7 @@ COMPLIANCE_QUESTIONS = [
 class OnboardingPhase1InputSerializer(serializers.Serializer):
     first_name = serializers.CharField(max_length=80)
     last_name = serializers.CharField(max_length=80)
-    phone_number = PhoneNumberField()
+    phone_number = PhoneNumberField(required=True, allow_null=False, allow_blank=False)
     password = serializers.CharField()
     email = serializers.EmailField()
     gender = serializers.ChoiceField(choices=["male", "female", "other", "na"])
@@ -45,6 +45,8 @@ class OnboardingPhase1InputSerializer(serializers.Serializer):
     referre_code = serializers.CharField(required=False, allow_blank=True, max_length=20)
 
     def validate_phone_number(self, value):
+        if not value:
+            raise serializers.ValidationError("Phone number is required.")
         qs = User.objects.filter(phone_number=value)
         if self.context.get("driver_user_id"):
             qs = qs.exclude(pk=self.context["driver_user_id"])

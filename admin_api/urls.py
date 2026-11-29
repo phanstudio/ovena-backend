@@ -6,6 +6,8 @@ from accounts.views import (
 )
 import payments.views as pay_views
 from .extended_urls.orders import order_endpoints
+from .extended_urls.analytics import analytics_endpoints
+from .extended_urls.marketing import marketing_endpoints
 
 token_urls = [
     path("rotate-token/", jwt_views.RotateTokenView.as_view(), name="rotate-token"),
@@ -31,6 +33,8 @@ urlpatterns = [
 
     # employee management
     path("employees/drivers/", views.AdminDriverListView.as_view(), name="admin-drivers"),
+    path("employees/drivers/<int:driver_id>/", views.AdminDriverDetailView.as_view(), name="admin-driver-detail"),
+    path("employees/drivers/<int:driver_id>/contact/", views.AdminDriverContactView.as_view(), name="admin-driver-contact"),
     path("employees/drivers/<int:driver_id>/onboarding/review/", views.AdminDriverOnboardingReviewView.as_view(), name="admin-driver-onboarding-review"),
     path("employees/drivers/<int:driver_id>/approve/", views.ApproveDriverView.as_view(), name="admin-driver-approve"),
     path("employees/drivers/<int:driver_id>/status/", views.AdminDriverStatusView.as_view(), name="admin-driver-status"),
@@ -70,6 +74,8 @@ urlpatterns = [
     path("referrals/", include("referrals.admin_urls")),
     path("", include("payments.subscriptions.urls.admin")),
     path("", include(order_endpoints)),
+    path("", include(analytics_endpoints)),
+    path("", include(marketing_endpoints)),
     path("points/", include("points.external_urls.admin")),
     path("", include("notifications.urls.admin")),
 ]
