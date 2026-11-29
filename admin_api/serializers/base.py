@@ -143,6 +143,8 @@ class AdminUserListSerializer(serializers.ModelSerializer):
 
 class AdminDriverListSerializer(serializers.ModelSerializer):
     user = DriverUserSerializer(read_only=True)
+    phone_number = PhoneNumberField(source="user.phone_number", read_only=True)
+    email = serializers.EmailField(source="user.email", read_only=True)
     latest_onboarding_status = serializers.CharField(read_only=True, allow_blank=True, default="")
     latest_onboarding_submitted_at = serializers.DateTimeField(read_only=True, allow_null=True, default=None)
     pending_documents_count = serializers.IntegerField(read_only=True, default=0)
@@ -153,6 +155,8 @@ class AdminDriverListSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "user",
+            "phone_number",
+            "email",
             "first_name",
             "last_name",
             "gender",
@@ -170,6 +174,43 @@ class AdminDriverListSerializer(serializers.ModelSerializer):
             "pending_documents_count",
             "pending_onboarding_submissions_count",
         ]
+
+
+class AdminDriverDetailSerializer(AdminDriverListSerializer):
+    current_order_id = serializers.IntegerField(source="current_order.id", read_only=True, allow_null=True)
+    rating_count = serializers.IntegerField(read_only=True)
+    residential_address = serializers.CharField(read_only=True)
+    next_of_kin = serializers.SerializerMethodField()
+
+    class Meta(AdminDriverListSerializer.Meta):
+        fields = AdminDriverListSerializer.Meta.fields + [
+            "rating_count",
+            "residential_address",
+            "current_order_id",
+            "next_of_kin",
+        ]
+
+    def get_next_of_kin(self, obj):
+        try:
+            creds = obj.driver_creds
+        except Exception:
+            return None
+        return {
+            "name": creds.next_of_kin_name,
+            "phone_number": creds.next_of_kin_phone,
+        }
+
+
+class AdminDriverContactSerializer(serializers.Serializer):
+    channel = serializers.ChoiceField(choices=["push", "sms", "email", "all"], default="push")
+    title = serializers.CharField(
+        max_length=160,
+        required=False,
+        allow_blank=True,
+        default="Message from Ovena Admin",
+    )
+    message = serializers.CharField(allow_blank=False)
+    payload_json = serializers.JSONField(required=False, default=dict)
 
 
 class AdminBusinessListSerializer(serializers.ModelSerializer):

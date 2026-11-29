@@ -19,12 +19,28 @@ from .users import (
 )
 from .drivers import (
     AdminDriverListView,
+    AdminDriverDetailView,
+    AdminDriverContactView,
     AdminDriverOnboardingReviewView,
     ApproveDriverView,
     AdminDriverStatusView,
     AdminDriverDocumentListView,
     AdminDriverDocumentDetailView,
     AdminDriverDocumentReviewView,
+)
+from .analytics import (
+    AdminSalesOrderAnalysisView,
+    AdminSalesStatementView,
+    AdminMostOrderedFoodView,
+    AdminOperationalHealthView,
+    AdminTopRidersView,
+    AdminTopCustomersView,
+    AdminTopBusinessesView,
+)
+from .marketing import (
+    AdminReferralLeaderboardView,
+    AdminCampaignPerformanceView,
+    AdminCouponUsageView,
 )
 from .businesses import (
     AdminBusinessListView,
@@ -68,12 +84,24 @@ __all__ = [
     "AdminUserPasswordResetView",
     "AdminCustomerWalletCreditView",
     "AdminDriverListView",
+    "AdminDriverDetailView",
+    "AdminDriverContactView",
     "AdminDriverOnboardingReviewView",
     "ApproveDriverView",
     "AdminDriverStatusView",
     "AdminDriverDocumentListView",
     "AdminDriverDocumentDetailView",
     "AdminDriverDocumentReviewView",
+    "AdminSalesOrderAnalysisView",
+    "AdminSalesStatementView",
+    "AdminMostOrderedFoodView",
+    "AdminOperationalHealthView",
+    "AdminTopRidersView",
+    "AdminTopCustomersView",
+    "AdminTopBusinessesView",
+    "AdminReferralLeaderboardView",
+    "AdminCampaignPerformanceView",
+    "AdminCouponUsageView",
     "AdminBusinessListView",
     "AdminBusinessUpdateView",
     "AdminBusinessStatusView",

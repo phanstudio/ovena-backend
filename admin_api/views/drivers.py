@@ -10,46 +10,54 @@ from accounts.models.driver import DriverOnboardingSubmission, DriverDocument
 from admin_api.models import AppAdmin
 from admin_api.serializers import (
     AdminDriverListSerializer,
+    AdminDriverDetailSerializer,
+    AdminDriverContactSerializer,
     AdminDriverStatusSerializer,
     AdminDriverDocumentSerializer,
     AdminDriverDocumentReviewSerializer,
 )
+from admin_api.services import contact_driver, search_drivers_queryset
+from common.pagination import StandardResultsSetPagination
 from .base import BaseAppAdminAPIView, _AppAdminRoleGuardMixin
+
+
+def _annotated_drivers_queryset(*select_related_fields: str):
+    latest = DriverOnboardingSubmission.objects.filter(
+        driver=OuterRef("pk")
+    ).order_by("-created_at")
+    return (
+        DriverProfile.objects.select_related(*select_related_fields)
+        .annotate(
+            pending_documents_count=Count(
+                "documents",
+                filter=Q(documents__status=DriverDocument.STATUS_PENDING),
+                distinct=True,
+            ),
+            pending_onboarding_submissions_count=Count(
+                "onboarding_submissions",
+                filter=Q(
+                    onboarding_submissions__status=DriverOnboardingSubmission.STATUS_SUBMITTED
+                ),
+                distinct=True,
+            ),
+            latest_onboarding_status=Subquery(latest.values("status")[:1]),
+            latest_onboarding_submitted_at=Subquery(
+                latest.values("submitted_at")[:1]
+            ),
+        )
+    )
 
 
 class AdminDriverListView(BaseAppAdminAPIView, ListAPIView):
     """
     GET /api/admin/employees/drivers/
-    List drivers with online/busy filters, pending document counts, vehicle details.
+    List/search drivers with online/busy filters, pending document counts, vehicle details, and phone number.
     """
     serializer_class = AdminDriverListSerializer
+    pagination_class = StandardResultsSetPagination
 
     def get_queryset(self):
-        latest = DriverOnboardingSubmission.objects.filter(
-            driver=OuterRef("pk")
-        ).order_by("-created_at")
-        qs = (
-            DriverProfile.objects.select_related("user")
-            .annotate(
-                pending_documents_count=Count(
-                    "documents",
-                    filter=Q(documents__status=DriverDocument.STATUS_PENDING),
-                    distinct=True,
-                ),
-                pending_onboarding_submissions_count=Count(
-                    "onboarding_submissions",
-                    filter=Q(
-                        onboarding_submissions__status=DriverOnboardingSubmission.STATUS_SUBMITTED
-                    ),
-                    distinct=True,
-                ),
-                latest_onboarding_status=Subquery(latest.values("status")[:1]),
-                latest_onboarding_submitted_at=Subquery(
-                    latest.values("submitted_at")[:1]
-                ),
-            )
-            .order_by("-created_at")
-        )
+        qs = _annotated_drivers_queryset("user").order_by("-created_at")
 
         status_filter = (self.request.query_params.get("status") or "").strip().lower()
         if status_filter == "online":
@@ -61,7 +69,63 @@ class AdminDriverListView(BaseAppAdminAPIView, ListAPIView):
         elif status_filter == "busy":
             qs = qs.filter(is_online=True, is_available=False)
 
+        search = self.request.query_params.get("search") or self.request.query_params.get("q")
+        qs = search_drivers_queryset(qs, search)
+
         return qs
+
+
+class AdminDriverDetailView(BaseAppAdminAPIView):
+    """
+    GET /api/admin/employees/drivers/<driver_id>/
+    Retrieve full details and contact information for a specific rider.
+    """
+    serializer_class = AdminDriverDetailSerializer
+
+    def get(self, request, driver_id: int):
+        driver = (
+            _annotated_drivers_queryset("user", "driver_creds", "current_order")
+            .filter(id=driver_id)
+            .first()
+        )
+        if not driver:
+            raise NotFound("Driver not found")
+
+        serializer = self.get_serializer(driver)
+        return Response(serializer.data)
+
+
+class AdminDriverContactView(BaseAppAdminAPIView, _AppAdminRoleGuardMixin):
+    """
+    POST /api/admin/employees/drivers/<driver_id>/contact/
+    Contact an individual rider via push notification, SMS, email, or all channels.
+    """
+    allowed_roles = {
+        AppAdmin.Role.SUPPORT,
+        AppAdmin.Role.OPERATIONS,
+        AppAdmin.Role.SUPERVISOR,
+        AppAdmin.Role.ADMIN,
+        AppAdmin.Role.MANAGER,
+        AppAdmin.Role.OWNER,
+    }
+    serializer_class = AdminDriverContactSerializer
+
+    def post(self, request, driver_id: int):
+        self._require_app_admin_roles(request, self.allowed_roles)
+        driver = DriverProfile.objects.filter(id=driver_id).select_related("user").first()
+        if not driver:
+            raise NotFound("Driver not found")
+
+        vd = self.validate_serializer(request.data)
+        result = contact_driver(
+            driver=driver,
+            admin_user=request.user,
+            channel=vd["channel"],
+            title=vd.get("title"),
+            message=vd["message"],
+            payload=vd.get("payload_json"),
+        )
+        return Response(result, status=status.HTTP_200_OK)
 
 
 class AdminDriverOnboardingReviewView(BaseAppAdminAPIView, _AppAdminRoleGuardMixin):

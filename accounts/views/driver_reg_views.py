@@ -202,13 +202,17 @@ class OnboardingPhase1View(GenericAPIView):
             if guard:
                 return guard
 
-        user, _ = User.objects.get_or_create(email=request.data["email"])
         serializer = self.get_serializer(
             data=request.data,
-            context={"driver_user_id": user.pk},
+            context={"driver_user_id": existing_user.pk if existing_user else None},
         )
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+
+        user = existing_user or User.objects.create(
+            email=data["email"],
+            phone_number=data["phone_number"],
+        )
 
         profile, _ = DriverProfile.objects.get_or_create(user=user)
 

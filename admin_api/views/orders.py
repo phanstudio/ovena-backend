@@ -182,7 +182,11 @@ class AdminForceStatusView(BaseAppAdminAPIView):
 
         old_status = order.status
         order.status = new_status
-        order.save(update_fields=['status', 'last_modified_at'])
+        update_fields = ['status', 'last_modified_at']
+        if new_status == OrderStatus.DELIVERED and order.delivered_at is None:
+            order.delivered_at = timezone.now()
+            update_fields.append('delivered_at')
+        order.save(update_fields=update_fields)
 
         OrderEvent.objects.create(
             order=order,
