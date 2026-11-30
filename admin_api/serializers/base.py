@@ -396,12 +396,21 @@ class AdminDriverDocumentSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_file_url(self, obj) -> str | None:
-        if not obj.file:
+        if not obj.file or not getattr(obj.file, "name", None):
             return None
+        from image.services import S3StorageService
+
         try:
-            url = obj.file.url
+            full_key = S3StorageService.build_full_key(obj.file.name, "private")
+            url = S3StorageService.generate_presigned_get_url(
+                full_key, storage_alias="private"
+            )
+            if not url:
+                url = obj.file.url
         except ValueError:
             return None
+        if url.startswith(("http://", "https://")):
+            return url
         request = self.context.get("request")
         if request is not None:
             return request.build_absolute_uri(url)

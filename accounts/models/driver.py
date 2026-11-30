@@ -1,5 +1,6 @@
 from django.db import models
 from django.conf import settings
+from authflow.storage_backends import PrivateStorage
 from .profile import DriverProfile
 from payments.models import AbstractPayoutAccount
 
@@ -10,6 +11,8 @@ class DriverCred(models.Model): # does the referral system work with drivers
 
     nin_last4 = models.CharField(max_length=4, blank=True)
     bvn_last4 = models.CharField(max_length=4, blank=True)
+    drivers_license = models.CharField(max_length=50, blank=True)
+    
 
     # next of kin
     next_of_kin_name = models.CharField(max_length=160, blank=True)
@@ -82,13 +85,13 @@ class DriverDocument(models.Model): # we can use
     DOC_DELIVERY_BAG = "delivery_bag"
     DOC_PROFILE_PIC = "profile_pic"
     DOC_SELFIE = "selfie"
-    DOC_DRIVERS_LICENSE = "drivers_license"
+    # DOC_DRIVERS_LICENSE = "drivers_license"
 
     DOC_TYPES = [
         (DOC_DELIVERY_BAG, "Delivery Bag Photo"),
         (DOC_PROFILE_PIC, "Profile Picture"),
         (DOC_SELFIE, "Selfie Verification"),
-        (DOC_DRIVERS_LICENSE, "Driver's License"),
+        # (DOC_DRIVERS_LICENSE, "Driver's License"),
     ]
 
     STATUS_PENDING = "pending"
@@ -102,7 +105,12 @@ class DriverDocument(models.Model): # we can use
 
     driver = models.ForeignKey("accounts.DriverProfile", on_delete=models.CASCADE, related_name="documents")
     doc_type = models.CharField(max_length=40, choices=DOC_TYPES)
-    file = models.ImageField(upload_to="drivers/docs/%Y/%m/")  # ImageField if you want
+    file = models.ImageField(
+        upload_to="drivers/docs/%Y/%m/",
+        storage=PrivateStorage(),
+        null=True,
+        blank=True,
+    )
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_PENDING)
     reviewer_note = models.TextField(blank=True)
 
@@ -121,11 +129,13 @@ class DriverVerification(models.Model):
     TYPE_BVN = "bvn"
     TYPE_FACE_MATCH = "face_match"        # new
     TYPE_BANK_ACCOUNT = "bank_account"    # new
+    TYPE_DRIVERS_LICENSE = "drivers_license"
     TYPE_CHOICES = [
         (TYPE_NIN, "NIN"),
         (TYPE_BVN, "BVN"),
         (TYPE_FACE_MATCH, "Face Match"),      # new
         (TYPE_BANK_ACCOUNT, "Bank Account"),  # new
+        (TYPE_DRIVERS_LICENSE, "Drivers License"),  # new
     ]
 
 

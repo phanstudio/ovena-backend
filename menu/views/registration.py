@@ -10,10 +10,10 @@ from accounts.models import BusinessOnboardStatus
 from authflow.permissions import IsBusinessAdmin
 from authflow.authentication import CustomBAdminAuth
 from django.db import transaction
-from storages.backends.s3boto3 import S3Boto3Storage # type: ignore
-from ulid import ULID # type: ignore
 from drf_spectacular.utils import extend_schema, inline_serializer # type: ignore
 from menu.utils import upsert_menus, bootstrap_base_item_availability_for_business
+from image.sync import activate_assets_for_urls
+from image.views import BatchGenerateBusinessURLView
 
 # edit permissions later
 # first in order split the json into section all the branches and all the categories and etc one by one 
@@ -76,22 +76,30 @@ class RegisterMenusPhase3View(GenericAPIView):
         menus_data = request.data.get("menus", [])
 
         # ✅ Validate everything once
-        menus_serializer = self.get_serializer(data=menus_data, many=True)
+        serializer_ctx = {**self.get_serializer_context(), "business_id": business.id}
+        menus_serializer = self.get_serializer(
+            data=menus_data, many=True, context=serializer_ctx
+        )
         menus_serializer.is_valid(raise_exception=True)
         menus_vd = menus_serializer.validated_data
 
         # Helper: collect all referenced BaseItem "names" from items + addons
         all_base_names = set()
+        attached_image_urls = set()
 
         def collect_base_item_name(bi_dict):
             # BaseItemSerializer: {"name","description","price","image"}
             nm = (bi_dict.get("name") or "").strip()
             if nm:
                 all_base_names.add(nm)
+            if bi_dict.get("image"):
+                attached_image_urls.add(bi_dict["image"])
 
         for m in menus_vd:
             for c in m["categories"]:
                 for it in c["items"]:
+                    if it.get("image"):
+                        attached_image_urls.add(it["image"])
                     collect_base_item_name(it["base_item"])
                     for ag in it.get("addon_groups", []):
                         for addon in ag.get("addons", []):
@@ -142,7 +150,7 @@ class RegisterMenusPhase3View(GenericAPIView):
             existing_qs = BaseItem.objects.filter(
                 business=business,
                 name__in=all_base_names,
-            ).only("id", "name")
+            ).only("id", "name", "default_price", "description", "image")
 
             base_by_name = {b.name: b for b in existing_qs}
             missing_names = all_base_names - set(base_by_name.keys())
@@ -351,6 +359,9 @@ class RegisterMenusPhase3View(GenericAPIView):
             bootstrap_base_item_availability_for_business(business, base_ids, save_point=False) 
             # returns total items
 
+            if attached_image_urls:
+                activate_assets_for_urls(attached_image_urls, business=business)
+
             errors = verify_menu_registration(business, created_menu_ids, all_base_names)
             if errors:
                 # logger.error("Menu registration integrity issues: %s", errors)
@@ -393,66 +404,11 @@ def verify_menu_registration(business, expected_menu_ids, expected_base_item_nam
 
     return errors
 
-@extend_schema(
-    responses=OpS.BatchGenerateUploadURLResponseSerializer
-)
-class BatchGenerateUploadURLView(GenericAPIView):
-    authentication_classes = [CustomBAdminAuth]
-    permission_classes = [IsBusinessAdmin]
-    serializer_class = InS.BatchGenerateUploadURLRequestSerializer
-
-    ALLOWED_TYPES = {
-        "image/jpeg": "jpg",
-        "image/png": "png",
-        "image/webp": "webp",
-    }
-    MAX_SIZE_BYTES = 5 * 1024 * 1024
-    MAX_BATCH = 150
-
-    def post(self, request):
-        files = request.data.get("files", [])
-
-        if not files:
-            return Response({"detail": "No files provided."}, status=400)
-        if len(files) > self.MAX_BATCH:
-            return Response({"detail": f"Max {self.MAX_BATCH} files per batch."}, status=400)
-
-        for f in files:
-            if f.get("content_type") not in self.ALLOWED_TYPES:
-                return Response({"detail": f"Unsupported type: {f.get('content_type')}"}, status=400)
-            if not f.get("file_size") or int(f["file_size"]) > self.MAX_SIZE_BYTES:
-                return Response({"detail": "A file exceeds the 5MB limit."}, status=400)
-
-        business = request.user.business_admin.business
-        
-        # Use django-storages backend instead of raw boto3
-        storage = S3Boto3Storage()
-        s3_client = storage.connection.meta.client
-
-        results = []
-        for f in files:
-            ext = self.ALLOWED_TYPES[f["content_type"]]
-            key = f"businesses/{business.id}/menu/{ULID()}.{ext}"
-
-            upload_url = s3_client.generate_presigned_url(
-                "put_object",
-                Params={
-                    "Bucket": storage.bucket_name,
-                    "Key": key,
-                    "ContentType": f["content_type"],
-                    "ContentLength": int(f["file_size"]),
-                },
-                ExpiresIn=900,
-            )
-
-            results.append({
-                "ref_id": f.get("ref_id"),
-                "upload_url": upload_url,
-                # uses your configured custom_domain automatically
-                "public_url": f"https://{storage.custom_domain}/{key}",
-            })
-
-        return Response({"urls": results})
+class BatchGenerateUploadURLView(BatchGenerateBusinessURLView):
+    """
+    Presigned PUT URL generator for business menu images (standardized under media/).
+    """
+    pass
 
 # ─────────────────────────────────────────────────────────────────────────────
 # UpdateMenusView
@@ -502,7 +458,10 @@ class UpdateMenusView(GenericAPIView):
         if not isinstance(menus_data, list):
             return Response({"detail": "`menus` must be a list."}, status=400)
 
-        serializer = self.get_serializer(data=menus_data, many=True)
+        serializer_ctx = {**self.get_serializer_context(), "business_id": business.id}
+        serializer = self.get_serializer(
+            data=menus_data, many=True, context=serializer_ctx
+        )
         serializer.is_valid(raise_exception=True)
 
         with transaction.atomic():

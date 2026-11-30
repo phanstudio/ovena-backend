@@ -62,6 +62,8 @@ class MenuItemSerializer(serializers.ModelSerializer):
     addon_groups = MenuItemAddonGroupSerializer(many=True, read_only=True)
 
     base_item_id = serializers.IntegerField(source="base_item.id", read_only=True)
+    image = serializers.URLField(source="effective_image", read_only=True)
+    base_item_image = serializers.URLField(source="base_item.image", read_only=True)
     is_available = serializers.SerializerMethodField()
 
     class Meta:
@@ -70,7 +72,7 @@ class MenuItemSerializer(serializers.ModelSerializer):
             "id",
             "base_item_id",
             "custom_name", "description",
-            "price", "image",
+            "price", "image", "base_item_image",
             "is_available", "variant_groups",
             "addon_groups",
         ]

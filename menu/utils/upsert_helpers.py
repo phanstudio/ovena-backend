@@ -4,6 +4,12 @@ from menu.models import(
     VariantOption, BaseItemAvailability, 
 )
 from django.db import transaction
+from image.services import S3StorageService
+from image.sync import (
+    activate_assets_for_urls,
+    find_still_referenced_urls,
+    remove_assets_for_keys_or_urls,
+)
 # might be problematc
 # ─────────────────────────────────────────────────────────────────────────────
 # upsert_helpers.py  —  All bulk upsert logic
@@ -78,7 +84,7 @@ def bootstrap_base_item_availability_for_business(business, base_ids =None, batc
 # We use slot keys because the same base_item dict is mutated with `_base_obj`.
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _resolve_base_items(business, base_item_dicts: list[dict]):
+def _resolve_base_items(business, base_item_dicts: list[dict], image_tracker: dict | None = None):
     """
     Mutates each dict in base_item_dicts by attaching `_base_obj` (a BaseItem instance)
     or `_base_obj = None` if resolution failed (id not found).
@@ -106,6 +112,14 @@ def _resolve_base_items(business, base_item_dicts: list[dict]):
             fields = _pick(bi, "name", "description", "image")
             if "price" in bi:
                 fields["default_price"] = bi["price"]
+            if "image" in fields:
+                new_img = fields["image"] or None
+                fields["image"] = new_img
+                if obj.image != new_img:
+                    if obj.image and image_tracker is not None:
+                        image_tracker["replaced"].add(obj.image)
+                    if new_img and image_tracker is not None:
+                        image_tracker["added"].add(new_img)
             for f, v in fields.items():
                 setattr(obj, f, v)
                 changed_fields.add(f)
@@ -142,10 +156,13 @@ def _resolve_base_items(business, base_item_dicts: list[dict]):
             for bi in to_create:
                 nm = (bi.get("name") or "").strip()
                 if nm in missing_names:
+                    img_val = bi.get("image") or None
+                    if img_val and image_tracker is not None:
+                        image_tracker["added"].add(img_val)
                     defaults.setdefault(nm, {
                         "description":  bi.get("description", "") or "",
                         "default_price": bi["price"],
-                        "image":        bi.get("image") or None,
+                        "image":        img_val,
                     })
 
             new_objs = [
@@ -227,15 +244,33 @@ def upsert_menus(business, menus_vd: list[dict]) -> dict:
             m["_obj"] = obj
         stats["menus_created"] += len(objs)
 
+    image_tracker = {"replaced": set(), "added": set()}
+
     # ── RECURSE into categories for all menus that have them ─────────────────
     menus_with_cats = [m for m in menus_vd if m.get("_obj") and "categories" in m]
     if menus_with_cats:
-        _upsert_categories(business, menus_with_cats, stats)
+        _upsert_categories(business, menus_with_cats, stats, image_tracker=image_tracker)
+
+    if image_tracker["added"]:
+        activate_assets_for_urls(image_tracker["added"], business=business)
+
+    if image_tracker["replaced"]:
+        still_used = find_still_referenced_urls(image_tracker["replaced"])
+        urls_to_delete = list(image_tracker["replaced"] - still_used)
+        if urls_to_delete:
+            remove_assets_for_keys_or_urls(urls_to_delete)
+            S3StorageService.schedule_delete_urls(
+                urls_to_delete,
+                allowed_prefix=[
+                    f"media/businesses/{business.id}/",
+                    f"businesses/{business.id}/",
+                ],
+            )
 
     return stats
 
 
-def _upsert_categories(business, menus_vd, stats):
+def _upsert_categories(business, menus_vd, stats, image_tracker: dict | None = None):
     new_c, update_c, skip_c = [], [], []
 
     for m in menus_vd:
@@ -249,7 +284,7 @@ def _upsert_categories(business, menus_vd, stats):
     # ── UPDATE ────────────────────────────────────────────────────────────────
     if update_c:
         ids = [c["id"] for c in update_c]
-        existing = {o.id: o for o in MenuCategory.objects.filter(id__in=ids)}
+        existing = {o.id: o for o in MenuCategory.objects.filter(id__in=ids, menu__business=business)}
         to_bulk, changed = [], set()
         for c in update_c:
             obj = existing.get(c["id"])
@@ -265,7 +300,7 @@ def _upsert_categories(business, menus_vd, stats):
 
     if skip_c:
         ids = [c["id"] for c in skip_c]
-        existing = {o.id: o for o in MenuCategory.objects.filter(id__in=ids)}
+        existing = {o.id: o for o in MenuCategory.objects.filter(id__in=ids, menu__business=business)}
         for c in skip_c:
             c["_obj"] = existing.get(c["id"])
 
@@ -283,10 +318,10 @@ def _upsert_categories(business, menus_vd, stats):
     all_cats = new_c + update_c + skip_c
     cats_with_items = [c for c in all_cats if c.get("_obj") and "items" in c]
     if cats_with_items:
-        _upsert_items(business, cats_with_items, stats)
+        _upsert_items(business, cats_with_items, stats, image_tracker=image_tracker)
 
 
-def _upsert_items(business, cats_vd, stats):
+def _upsert_items(business, cats_vd, stats, image_tracker: dict | None = None):
     new_it, update_it, skip_it = [], [], []
 
     for c in cats_vd:
@@ -300,20 +335,35 @@ def _upsert_items(business, cats_vd, stats):
     # Resolve ALL base_items in one batched round-trip
     all_items_with_bi = [it for it in new_it + update_it + skip_it if "base_item" in it]
     if all_items_with_bi:
-        _resolve_base_items(business, [it["base_item"] for it in all_items_with_bi])
+        _resolve_base_items(
+            business,
+            [it["base_item"] for it in all_items_with_bi],
+            image_tracker=image_tracker,
+        )
         for it in all_items_with_bi:
             it["_base_obj"] = it["base_item"].get("_base_obj")
 
     # ── UPDATE ────────────────────────────────────────────────────────────────
     if update_it:
         ids = [it["id"] for it in update_it]
-        existing = {o.id: o for o in MenuItem.objects.filter(id__in=ids)}
+        existing = {
+            o.id: o
+            for o in MenuItem.objects.filter(id__in=ids, category__menu__business=business)
+        }
         to_bulk, changed = [], set()
         for it in update_it:
             obj = existing.get(it["id"])
             if not obj:
                 it["_obj"] = None; continue
             fields = _pick(it, "custom_name", "description", "price", "image")
+            if "image" in fields:
+                new_img = fields["image"] or None
+                fields["image"] = new_img
+                if obj.image != new_img:
+                    if obj.image and image_tracker is not None:
+                        image_tracker["replaced"].add(obj.image)
+                    if new_img and image_tracker is not None:
+                        image_tracker["added"].add(new_img)
             if it.get("_base_obj"):
                 fields["base_item"] = it["_base_obj"]
                 changed.add("base_item_id")
@@ -330,7 +380,10 @@ def _upsert_items(business, cats_vd, stats):
 
     if skip_it:
         ids = [it["id"] for it in skip_it]
-        existing = {o.id: o for o in MenuItem.objects.filter(id__in=ids)}
+        existing = {
+            o.id: o
+            for o in MenuItem.objects.filter(id__in=ids, category__menu__business=business)
+        }
         for it in skip_it:
             it["_obj"] = existing.get(it["id"])
 
@@ -339,13 +392,16 @@ def _upsert_items(business, cats_vd, stats):
         objs = []
         for it in new_it:
             base = it.get("_base_obj")
+            img_val = it.get("image") or None
+            if img_val and image_tracker is not None:
+                image_tracker["added"].add(img_val)
             objs.append(MenuItem(
                 category=it["_cat_obj"],
                 base_item=base,
                 custom_name=it.get("custom_name") or (base.name if base else ""),
                 description=it.get("description") or (base.description if base else ""),
                 price=it["price"] if it.get("price") is not None else (base.default_price if base else 0),
-                image=it.get("image") or None,
+                image=img_val,
             ))
         MenuItem.objects.bulk_create(objs)
         for it, obj in zip(new_it, objs):
@@ -359,7 +415,7 @@ def _upsert_items(business, cats_vd, stats):
     if items_with_vg:
         _upsert_variant_groups(items_with_vg, stats)
     if items_with_ag:
-        _upsert_addon_groups(business, items_with_ag, stats)
+        _upsert_addon_groups(business, items_with_ag, stats, image_tracker=image_tracker)
 
 
 def _upsert_variant_groups(items_vd, stats):
@@ -444,7 +500,7 @@ def _upsert_variant_options(vgroups_vd, stats):
         stats["variant_options_created"] += len(objs)
 
 
-def _upsert_addon_groups(business, items_vd, stats):
+def _upsert_addon_groups(business, items_vd, stats, image_tracker: dict | None = None):
     new_ag, update_ag, skip_ag = [], [], []
 
     for it in items_vd:
@@ -490,10 +546,10 @@ def _upsert_addon_groups(business, items_vd, stats):
     all_ag = new_ag + update_ag + skip_ag
     ag_with_addons = [ag for ag in all_ag if ag.get("_obj") and "addons" in ag]
     if ag_with_addons:
-        _upsert_addons(business, ag_with_addons, stats)
+        _upsert_addons(business, ag_with_addons, stats, image_tracker=image_tracker)
 
 
-def _upsert_addons(business, addon_groups_vd, stats):
+def _upsert_addons(business, addon_groups_vd, stats, image_tracker: dict | None = None):
     new_ad, update_ad = [], []
 
     for ag in addon_groups_vd:
@@ -506,13 +562,23 @@ def _upsert_addons(business, addon_groups_vd, stats):
     # Resolve base items for all addons in one batch
     all_ads_with_bi = [ad for ad in new_ad + update_ad if "base_item" in ad]
     if all_ads_with_bi:
-        _resolve_base_items(business, [ad["base_item"] for ad in all_ads_with_bi])
+        _resolve_base_items(
+            business,
+            [ad["base_item"] for ad in all_ads_with_bi],
+            image_tracker=image_tracker,
+        )
         for ad in all_ads_with_bi:
             ad["_base_obj"] = ad["base_item"].get("_base_obj")
 
     if update_ad:
         ids = [ad["id"] for ad in update_ad]
-        existing = {o.id: o for o in MenuItemAddon.objects.filter(id__in=ids)}
+        existing = {
+            o.id: o
+            for o in MenuItemAddon.objects.filter(
+                id__in=ids,
+                groups__item__category__menu__business=business,
+            ).distinct()
+        }
         to_bulk, changed = [], set()
         for ad in update_ad:
             obj = existing.get(ad["id"])

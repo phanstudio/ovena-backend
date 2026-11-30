@@ -31,6 +31,48 @@ from authflow.services.jwt import issue_jwt_for_user_with_plan
 from accounts.services.profiles import (
     PROFILE_DRIVER,
 )
+from image.models import ImageAsset
+from image.services import S3StorageService
+from image.sync import register_asset_for_field, remove_assets_for_keys_or_urls
+from image.utils import ALLOWED_IMAGE_TYPES, get_image, validate_uploaded_image
+
+
+def _replace_driver_doc_file(doc: DriverDocument, uploaded_file, user) -> str | None:
+    width, height = validate_uploaded_image(
+        uploaded_file,
+        allowed_types={**ALLOWED_IMAGE_TYPES, "image/gif": "gif"},
+    )
+    old_name = doc.file.name if (doc.file and getattr(doc.file, "name", None)) else ""
+    old_key = S3StorageService.build_full_key(old_name, ImageAsset.STORAGE_PRIVATE) if old_name else ""
+
+    doc.file = uploaded_file
+    doc.status = DriverDocument.STATUS_PENDING
+    doc.save(update_fields=["file", "status"])
+
+    new_name = doc.file.name if (doc.file and getattr(doc.file, "name", None)) else ""
+    new_key = S3StorageService.build_full_key(new_name, ImageAsset.STORAGE_PRIVATE) if new_name else ""
+
+    if old_key and old_key != new_key:
+        remove_assets_for_keys_or_urls([old_key], storage_alias=ImageAsset.STORAGE_PRIVATE)
+        S3StorageService.schedule_delete_keys([old_key], storage_alias=ImageAsset.STORAGE_PRIVATE)
+
+    register_asset_for_field(
+        doc,
+        "file",
+        purpose=ImageAsset.PURPOSE_DRIVER_DOC,
+        storage_alias=ImageAsset.STORAGE_PRIVATE,
+        uploaded_by=user,
+        content_type=getattr(uploaded_file, "content_type", "") or "",
+        file_size=getattr(uploaded_file, "size", 0) or 0,
+        width=width,
+        height=height,
+        original_filename=getattr(uploaded_file, "name", "") or "",
+    )
+    if not new_key:
+        return None
+    return S3StorageService.generate_presigned_get_url(
+        new_key, storage_alias=ImageAsset.STORAGE_PRIVATE
+    ) or get_image(doc.file)
 
 # transaction atomics.
 
@@ -328,23 +370,26 @@ class OnboardingPhase2View(GenericAPIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
-        # ── Driver's license document ──
-        license_doc, _ = DriverDocument.objects.get_or_create(
-            driver=profile,
-            doc_type=DriverDocument.DOC_DRIVERS_LICENSE,
-        )
-        license_doc.file = data["drivers_license"]
-        license_doc.status = DriverDocument.STATUS_PENDING
-        license_doc.save(update_fields=["file", "status"])
+        # data["drivers_license"]
+        # we need verify drivers license
 
-        # ── Verified selfie document ──
-        selfie_doc, _ = DriverDocument.objects.get_or_create(
-            driver=profile,
-            doc_type=DriverDocument.DOC_SELFIE,
-        )
-        selfie_doc.file = data["verified_selfie"]
-        selfie_doc.status = DriverDocument.STATUS_PENDING
-        selfie_doc.save(update_fields=["file", "status"])
+        # verification_service.verify_plate_number
+
+        # ── Driver's license & selfie documents (Private storage + Pillow validation) ──
+        try:
+            # license_doc, _ = DriverDocument.objects.get_or_create(
+            #     driver=profile,
+            #     doc_type=DriverDocument.DOC_DRIVERS_LICENSE,
+            # )
+            # license_url = _replace_driver_doc_file(license_doc, data["drivers_license"], request.user)
+
+            selfie_doc, _ = DriverDocument.objects.get_or_create(
+                driver=profile,
+                doc_type=DriverDocument.DOC_SELFIE,
+            )
+            selfie_url = _replace_driver_doc_file(selfie_doc, data["verified_selfie"], request.user)
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
         # ── NIN verification: Dojah first, Mono fallback ──
         nin_result = verification_service.verify_nin(data["nin"])
@@ -405,6 +450,7 @@ class OnboardingPhase2View(GenericAPIView):
         cred, _ = DriverCred.objects.get_or_create(user=profile)
         cred.nin_last4 = data["nin"][-4:]
         cred.bvn_last4 = data["bvn"][-4:]
+        cred.license = data["drivers_license"]
         cred.guarantor1_name = data["guarantor1_name"]
         cred.guarantor1_phone = data["guarantor1_phone"]
         cred.guarantor2_name = data["guarantor2_name"]
@@ -423,8 +469,9 @@ class OnboardingPhase2View(GenericAPIView):
 
         # ── Snapshot ──
         answers["phase_2"] = {
-            "drivers_license_url": license_doc.file.url if license_doc.file else "",
-            "selfie_url": selfie_doc.file.url if selfie_doc.file else "",
+            # "drivers_license_url": license_url or "",
+            "drivers_license_no": data["drivers_license"],         
+            "selfie_url": selfie_url or "",
             "nin_last4": data["nin"][-4:],
             "bvn_last4": data["bvn"][-4:],
             "nin_verification_status": nin_ver.status,
@@ -494,20 +541,21 @@ class OnboardingPhase3View(GenericAPIView):
                 time_mask=slot["time_mask"],
             )
 
-        # ── Delivery bag document ──
-        bag_doc, _ = DriverDocument.objects.get_or_create(
-            driver=profile,
-            doc_type=DriverDocument.DOC_DELIVERY_BAG,
-        )
-        bag_doc.file = data["delivery_bag"]
-        bag_doc.status = DriverDocument.STATUS_PENDING
-        bag_doc.save(update_fields=["file", "status"])
+        # ── Delivery bag document (Private storage + Pillow validation) ──
+        try:
+            bag_doc, _ = DriverDocument.objects.get_or_create(
+                driver=profile,
+                doc_type=DriverDocument.DOC_DELIVERY_BAG,
+            )
+            bag_url = _replace_driver_doc_file(bag_doc, data["delivery_bag"], request.user)
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
         # ── Snapshot ──
         answers["phase_3"] = {
             "availability": data["availability"],
             "compliance_answers": data["compliance_answers"],
-            "delivery_bag_url": bag_doc.file.url if bag_doc.file else "",
+            "delivery_bag_url": bag_url or "",
         }
         answers["phase_3_complete"] = True
         # Store compliance in submission answers too for admin review

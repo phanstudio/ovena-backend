@@ -1,81 +1,130 @@
-from .services import S3StorageService, BulkS3StorageService
+from django.db.models.fields.files import FieldFile
+from .services import S3StorageService
+
+
+def _extract_old_key(instance, field_name: str, storage_alias: str = "default") -> str:
+    old_val = getattr(instance, field_name, None)
+    if not old_val:
+        return ""
+    if isinstance(old_val, FieldFile):
+        name = getattr(old_val, "name", "") or ""
+        return S3StorageService.build_full_key(name, storage_alias) if name else ""
+    if isinstance(old_val, str):
+        return S3StorageService.extract_key_from_url(old_val, storage_alias=storage_alias)
+    return ""
+
+
+def _new_matches_old(old_key: str, new_val, storage_alias: str = "default") -> bool:
+    if not old_key or not new_val:
+        return False
+    if isinstance(new_val, str):
+        return S3StorageService.extract_key_from_url(new_val, storage_alias=storage_alias) == old_key
+    new_name = getattr(new_val, "name", None)
+    if new_name:
+        return S3StorageService.build_full_key(new_name, storage_alias) == old_key
+    return False
+
 
 class S3ImageManagedMixin:
     """
-    Mixin containing helper utilities to modify or clear field-backed 
-    S3 assets on an object instance.
+    Mixin containing transaction-safe helper utilities to modify or clear
+    field-backed S3 assets on a model instance.
     """
-    
-    def update_image_field(self, instance, field_name: str, new_image: str, save= True):
-        """
-        Safely replaces an existing image URL with a new path, cleaning up S3.
-        """
-        old_image = getattr(instance, field_name, None)
-        
-        # If the URL is changing, purge the legacy media from S3
-        if old_image.url:# and old_image.url != new_image:
-            S3StorageService.delete_file_by_url(old_image.url)
-            
+
+    def update_image_field(
+        self,
+        instance,
+        field_name: str,
+        new_image,
+        save: bool = True,
+        *,
+        storage_alias: str = "default",
+    ):
+        old_key = _extract_old_key(instance, field_name, storage_alias)
+        should_delete = bool(old_key) and not _new_matches_old(old_key, new_image, storage_alias)
+
         setattr(instance, field_name, new_image)
-        if save:
+        if save and hasattr(instance, "save"):
             instance.save(update_fields=[field_name])
 
-    def delete_image_field(self, instance, field_name: str, save= True):
-        """
-        Removes an image string pointer from a model field and purges it from S3.
-        """
-        old_image = getattr(instance, field_name, None)
-        if old_image.url:
-            S3StorageService.delete_file_by_url(old_image.url)
-            
+        if should_delete:
+            from .sync import remove_assets_for_keys_or_urls
+
+            remove_assets_for_keys_or_urls([old_key], storage_alias=storage_alias)
+            S3StorageService.schedule_delete_keys([old_key], storage_alias=storage_alias)
+
+    def delete_image_field(
+        self,
+        instance,
+        field_name: str,
+        save: bool = True,
+        *,
+        storage_alias: str = "default",
+    ):
+        old_key = _extract_old_key(instance, field_name, storage_alias)
+
         setattr(instance, field_name, None)
-        if hasattr(instance, "save") and save:
+        if save and hasattr(instance, "save"):
             instance.save(update_fields=[field_name])
 
+        if old_key:
+            from .sync import remove_assets_for_keys_or_urls
 
-class BuilkS3ImageManagedMixin:
-    """
-    Mixin containing helper utilities to modify or clear field-backed 
-    S3 assets on an object instance.
-    """
-    
-    def update_image_field(self, instance, image_dict: dict[str, str], save= True):
-        """
-        Safely replaces an existing image URL with a new path, cleaning up S3.
-        """
+            remove_assets_for_keys_or_urls([old_key], storage_alias=storage_alias)
+            S3StorageService.schedule_delete_keys([old_key], storage_alias=storage_alias)
 
-        print(image_dict)
-         
-        old_urls = []
-        for field_name in image_dict.keys():
-            old_image = getattr(instance, field_name, None)
-            if old_image is None: continue
-            if old_image.url:
-                old_urls.append(old_image.url)
-        
-        # If the URL is changing, purge the legacy media from S3
-        if old_urls:# and old_image.url != new_image:
-            BulkS3StorageService.batch_delete_urls(old_urls)
-        
+
+class BulkS3ImageManagedMixin:
+    """
+    Mixin containing transaction-safe bulk helper utilities to modify or clear
+    multiple field-backed S3 assets on a model instance.
+    """
+
+    def update_image_field(
+        self,
+        instance,
+        image_dict: dict[str, object],
+        save: bool = True,
+        *,
+        storage_alias: str = "default",
+    ):
+        old_keys = []
         for field_name, new_image in image_dict.items():
+            old_key = _extract_old_key(instance, field_name, storage_alias)
+            if old_key and not _new_matches_old(old_key, new_image, storage_alias):
+                old_keys.append(old_key)
             setattr(instance, field_name, new_image)
-        if save:
+
+        if save and image_dict and hasattr(instance, "save"):
             instance.save(update_fields=list(image_dict.keys()))
 
-    def delete_image_field(self, instance, field_names: list[str], save= True):
-        """
-        Removes an image string pointer from a model field and purges it from S3.
-        """
-        old_urls = []
+        if old_keys:
+            from .sync import remove_assets_for_keys_or_urls
+
+            remove_assets_for_keys_or_urls(old_keys, storage_alias=storage_alias)
+            S3StorageService.schedule_delete_keys(old_keys, storage_alias=storage_alias)
+
+    def delete_image_field(
+        self,
+        instance,
+        field_names: list[str],
+        save: bool = True,
+        *,
+        storage_alias: str = "default",
+    ):
+        old_keys = []
         for field_name in field_names:
-            old_image = getattr(instance, field_name, None)
-            if old_image.url:
-                old_urls.append(old_image.url)
-        
-        if old_urls:
-            BulkS3StorageService.batch_delete_urls(old_urls)
-        
-        for field_name in field_names:
+            old_key = _extract_old_key(instance, field_name, storage_alias)
+            if old_key:
+                old_keys.append(old_key)
             setattr(instance, field_name, None)
-        if hasattr(instance, "save") and save:
+
+        if save and field_names and hasattr(instance, "save"):
             instance.save(update_fields=field_names)
+
+        if old_keys:
+            from .sync import remove_assets_for_keys_or_urls
+
+            remove_assets_for_keys_or_urls(old_keys, storage_alias=storage_alias)
+            S3StorageService.schedule_delete_keys(old_keys, storage_alias=storage_alias)
+

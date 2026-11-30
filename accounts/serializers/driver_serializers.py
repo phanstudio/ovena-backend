@@ -83,7 +83,7 @@ class OnboardingPhase1OutputSerializer(serializers.Serializer):
 # ─── Phase 2 ──────────────────────────────────────────────────────────────────
 
 class OnboardingPhase2InputSerializer(serializers.Serializer):
-    drivers_license = serializers.ImageField()
+    drivers_license = serializers.CharField(max_length=50)
     verified_selfie = serializers.ImageField()
     nin = serializers.CharField(min_length=11, max_length=11)
     bvn = serializers.CharField(min_length=11, max_length=11)

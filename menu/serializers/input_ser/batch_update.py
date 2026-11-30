@@ -3,7 +3,18 @@
 # Rule: no `id` field = CREATE, `id` only = SKIP, `id` + other fields = UPDATE
 # ─────────────────────────────────────────────────────────────────────────────
 from rest_framework import serializers
-from urllib.parse import urlparse
+from image.utils import validate_managed_image_url
+
+
+def _validate_update_image(serializer_instance, value):
+    try:
+        return validate_managed_image_url(
+            value,
+            business_id=serializer_instance.context.get("business_id"),
+        )
+    except ValueError as exc:
+        raise serializers.ValidationError(str(exc)) from exc
+
 
 class BaseUpdateSerializer(serializers.Serializer):
     id = serializers.IntegerField(required=False)
@@ -15,12 +26,7 @@ class UpdateBaseItemSerializer(BaseUpdateSerializer):
     image       = serializers.CharField(required=False, allow_blank=True, allow_null=True)
 
     def validate_image(self, value):
-        if not value:
-            return None
-        parsed = urlparse(value)
-        if parsed.scheme not in ("http", "https"):
-            raise serializers.ValidationError("Image must be a valid http/https URL.")
-        return value
+        return _validate_update_image(self, value)
 
     def validate(self, data):
         # CREATE path requires name + price
@@ -63,6 +69,9 @@ class UpdateMenuItemSerializer(BaseUpdateSerializer):
     base_item    = UpdateBaseItemSerializer(required=False)
     variant_groups = UpdateVariantGroupSerializer(many=True, required=False)
     addon_groups   = UpdateMenuItemAddonGroupSerializer(many=True, required=False)
+
+    def validate_image(self, value):
+        return _validate_update_image(self, value)
 
 
 class UpdateMenuCategorySerializer(BaseUpdateSerializer):
