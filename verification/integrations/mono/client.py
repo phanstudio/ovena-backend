@@ -97,6 +97,25 @@ def verify_nin(nin: str) -> dict:
     return _post("/lookup/nin", {"nin": nin}, "nin")
 
 
+def verify_drivers_license(
+    license_number: str,
+    first_name: str,
+    last_name: str,
+    dob: str,
+) -> dict:
+    """Verify a Nigerian Driver's License via Mono v3 Lookup."""
+    return _post(
+        "/lookup/driver_license",
+        {
+            "license_number": license_number,
+            "first_name": first_name,
+            "last_name": last_name,
+            "date_of_birth": dob,
+        },
+        "driver_license",
+    )
+
+
 def verify_tin(number: str, channel: str = "tin") -> dict:
     """
     Verify a TIN or RC/CAC number via Mono TIN Lookup.

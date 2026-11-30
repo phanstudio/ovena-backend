@@ -1,5 +1,6 @@
 from django.db import models
 from django.conf import settings
+from django.utils import timezone
 from authflow.storage_backends import PrivateStorage
 from .profile import DriverProfile
 from payments.models import AbstractPayoutAccount
@@ -12,6 +13,13 @@ class DriverCred(models.Model): # does the referral system work with drivers
     nin_last4 = models.CharField(max_length=4, blank=True)
     bvn_last4 = models.CharField(max_length=4, blank=True)
     drivers_license = models.CharField(max_length=50, blank=True)
+    drivers_license_expiry = models.DateField(null=True, blank=True)
+
+    @property
+    def is_drivers_license_expired(self) -> bool | None:
+        if self.drivers_license_expiry is None:
+            return None
+        return self.drivers_license_expiry < timezone.localdate()
     
 
     # next of kin
@@ -85,13 +93,11 @@ class DriverDocument(models.Model): # we can use
     DOC_DELIVERY_BAG = "delivery_bag"
     DOC_PROFILE_PIC = "profile_pic"
     DOC_SELFIE = "selfie"
-    # DOC_DRIVERS_LICENSE = "drivers_license"
 
     DOC_TYPES = [
         (DOC_DELIVERY_BAG, "Delivery Bag Photo"),
         (DOC_PROFILE_PIC, "Profile Picture"),
         (DOC_SELFIE, "Selfie Verification"),
-        # (DOC_DRIVERS_LICENSE, "Driver's License"),
     ]
 
     STATUS_PENDING = "pending"

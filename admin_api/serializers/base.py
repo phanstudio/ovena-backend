@@ -4,7 +4,7 @@ from accounts.models import User
 from admin_api.models import AppAdmin
 from django.db import transaction
 from accounts.models import DriverProfile, Business
-from accounts.models.driver import DriverDocument
+from accounts.models.driver import DriverDocument, DriverVerification
 from payments.models import Withdrawal
 from accounts.serializers import InS
 
@@ -149,6 +149,9 @@ class AdminDriverListSerializer(serializers.ModelSerializer):
     latest_onboarding_submitted_at = serializers.DateTimeField(read_only=True, allow_null=True, default=None)
     pending_documents_count = serializers.IntegerField(read_only=True, default=0)
     pending_onboarding_submissions_count = serializers.IntegerField(read_only=True, default=0)
+    drivers_license = serializers.SerializerMethodField()
+    drivers_license_expiry = serializers.SerializerMethodField()
+    is_drivers_license_expired = serializers.SerializerMethodField()
 
     class Meta:
         model = DriverProfile
@@ -173,7 +176,30 @@ class AdminDriverListSerializer(serializers.ModelSerializer):
             "latest_onboarding_submitted_at",
             "pending_documents_count",
             "pending_onboarding_submissions_count",
+            "drivers_license",
+            "drivers_license_expiry",
+            "is_drivers_license_expired",
         ]
+
+    def _get_creds(self, obj):
+        try:
+            return obj.driver_creds
+        except Exception:
+            return None
+
+    def get_drivers_license(self, obj) -> str:
+        creds = self._get_creds(obj)
+        return creds.drivers_license if creds else ""
+
+    def get_drivers_license_expiry(self, obj):
+        creds = self._get_creds(obj)
+        if creds and creds.drivers_license_expiry:
+            return creds.drivers_license_expiry.isoformat()
+        return None
+
+    def get_is_drivers_license_expired(self, obj):
+        creds = self._get_creds(obj)
+        return creds.is_drivers_license_expired if creds else None
 
 
 class AdminDriverDetailSerializer(AdminDriverListSerializer):
@@ -181,6 +207,7 @@ class AdminDriverDetailSerializer(AdminDriverListSerializer):
     rating_count = serializers.IntegerField(read_only=True)
     residential_address = serializers.CharField(read_only=True)
     next_of_kin = serializers.SerializerMethodField()
+    drivers_license_verification = serializers.SerializerMethodField()
 
     class Meta(AdminDriverListSerializer.Meta):
         fields = AdminDriverListSerializer.Meta.fields + [
@@ -188,16 +215,33 @@ class AdminDriverDetailSerializer(AdminDriverListSerializer):
             "residential_address",
             "current_order_id",
             "next_of_kin",
+            "drivers_license_verification",
         ]
 
     def get_next_of_kin(self, obj):
-        try:
-            creds = obj.driver_creds
-        except Exception:
+        creds = self._get_creds(obj)
+        if not creds:
             return None
         return {
             "name": creds.next_of_kin_name,
             "phone_number": creds.next_of_kin_phone,
+        }
+
+    def get_drivers_license_verification(self, obj):
+        ver = next(
+            (
+                v
+                for v in obj.verifications.all()
+                if v.verification_type == DriverVerification.TYPE_DRIVERS_LICENSE
+            ),
+            None,
+        )
+        if not ver:
+            return None
+        return {
+            "status": ver.status,
+            "provider_name": ver.provider_name,
+            "completed_at": ver.completed_at,
         }
 
 

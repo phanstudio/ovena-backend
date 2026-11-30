@@ -25,6 +25,7 @@ downtime, etc.) - callers should record it and route to manual review,
 not treat it as a 500.
 """
 import logging
+from datetime import date, datetime
 import requests
 
 from .integrations.dojah import client as dojah
@@ -105,6 +106,66 @@ def match_face_to_name(image: str, first_name: str, last_name: str, bvn: str = N
 
 def verify_plate_number(plate_number: str) -> dict:
     return _dojah_only(dojah.verify_plate_number, plate_number)
+
+
+# ── Driver's License (Dojah first, Mono fallback) ───────────────────────
+
+def verify_drivers_license(
+    license_number: str,
+    first_name: str = "",
+    last_name: str = "",
+    dob: str = "",
+) -> dict:
+    return _dojah_then_mono(
+        dojah.verify_drivers_license,
+        (license_number, first_name or None, last_name or None, dob or None),
+        mono.verify_drivers_license,
+        (license_number, first_name or "", last_name or "", dob or ""),
+    )
+
+
+def _parse_date_str(raw) -> date | None:
+    if isinstance(raw, date) and not isinstance(raw, datetime):
+        return raw
+    if isinstance(raw, datetime):
+        return raw.date()
+    if not raw or not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    for candidate, fmt in (
+        (text[:10], "%Y-%m-%d"),
+        (text, "%Y-%m-%d"),
+        (text, "%d-%m-%Y"),
+        (text, "%d/%m/%Y"),
+        (text, "%Y/%m/%d"),
+    ):
+        try:
+            return datetime.strptime(candidate, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def extract_drivers_license_expiry(data: dict | None) -> date | None:
+    """
+    Extract license expiry date from a Dojah (`entity`) or Mono (`data` / flat)
+    driver's license lookup response payload.
+    """
+    if not isinstance(data, dict):
+        return None
+    containers = [data]
+    for nested_key in ("entity", "data"):
+        nested = data.get(nested_key)
+        if isinstance(nested, dict):
+            containers.append(nested)
+    for container in containers:
+        for key in ("expiry_date", "expiryDate", "expiry", "license_expiry_date"):
+            parsed = _parse_date_str(container.get(key))
+            if parsed is not None:
+                return parsed
+    return None
 
 
 # ── Bank account / NUBAN ─────────────────────────────────────────────────

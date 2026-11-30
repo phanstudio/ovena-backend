@@ -285,25 +285,39 @@ def test_business_review_status_can_retry_and_resubmission():
 @override_settings(
     STORAGES={
         "default": {"BACKEND": "django.core.files.storage.InMemoryStorage"},
+        "private": {"BACKEND": "django.core.files.storage.InMemoryStorage"},
         "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
     }
 )
+@patch("verification.service.verify_drivers_license")
 @patch("verification.service.verify_nin")
 @patch("verification.service.verify_bvn")
 @patch("verification.service.match_face_to_name")
-def test_driver_phase_2_face_match_pipeline(mock_match, mock_bvn, mock_nin):
-    """Verify that Phase 2 accepts verified_selfie and executes match_face_to_name with NIN and BVN."""
+def test_driver_phase_2_face_match_pipeline(mock_match, mock_bvn, mock_nin, mock_dl):
+    """Verify Phase 2 verifies driver's license via Dojah/Mono (no image stored) and saves expiry."""
+    from datetime import date
     from accounts.views.driver_reg_views import OnboardingPhase2View
     from django.core.files.uploadedfile import SimpleUploadedFile
-    from accounts.models import DriverVerification
+    from accounts.models import DriverCred, DriverDocument, DriverVerification
 
     mock_nin.return_value = {"success": True, "provider": "dojah", "data": {"status": "ok"}, "attempts": []}
     mock_bvn.return_value = {"success": True, "provider": "dojah", "data": {"status": "ok"}, "attempts": []}
     mock_match.return_value = {"success": True, "provider": "dojah", "data": {"confidence": 98}, "attempts": []}
+    mock_dl.return_value = {
+        "success": True,
+        "provider": "dojah",
+        "data": {"entity": {"expiry_date": "2028-06-04"}},
+        "attempts": [],
+    }
 
     user = User.objects.create_user(email="driver_p2@example.com", password="PassWord123!")
-    profile = DriverProfile.objects.create(user=user, first_name="Bayo", last_name="Adewale")
-    submission = DriverOnboardingSubmission.objects.create(
+    profile = DriverProfile.objects.create(
+        user=user,
+        first_name="Bayo",
+        last_name="Adewale",
+        birth_date=date(1995, 5, 10),
+    )
+    DriverOnboardingSubmission.objects.create(
         driver=profile,
         answers={"phase_1_complete": True, "phase_1": {"first_name": "Bayo"}},
     )
@@ -312,14 +326,13 @@ def test_driver_phase_2_face_match_pipeline(mock_match, mock_bvn, mock_nin):
         b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff"
         b"!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;"
     )
-    license_file = SimpleUploadedFile("license.gif", TINY_GIF, content_type="image/gif")
     selfie_file = SimpleUploadedFile("selfie.gif", TINY_GIF, content_type="image/gif")
 
     factory = APIRequestFactory()
     req = factory.put(
         "/api/accounts/driver/onboarding/phase/2/",
         data={
-            "drivers_license": license_file,
+            "drivers_license": "AAD23208212298",
             "verified_selfie": selfie_file,
             "nin": "12345678901",
             "bvn": "98765432109",
@@ -338,13 +351,35 @@ def test_driver_phase_2_face_match_pipeline(mock_match, mock_bvn, mock_nin):
     res = OnboardingPhase2View.as_view()(req)
     assert res.status_code == 200
     assert res.data["face_match_status"] == "verified"
+    assert res.data["drivers_license_no"] == "AAD23208212298"
+    assert res.data["drivers_license_verification_status"] == "success"
+    assert str(res.data["drivers_license_expiry"]) == "2028-06-04"
 
-    # Confirm face match verification record was created
+    mock_dl.assert_called_once_with(
+        license_number="AAD23208212298",
+        first_name="Bayo",
+        last_name="Adewale",
+        dob="1995-05-10",
+    )
+
+    # Confirm NO drivers_license document image was stored
+    assert not DriverDocument.objects.filter(driver=profile, doc_type="drivers_license").exists()
+
+    # Confirm face match & drivers_license verification records + DriverCred expiry
     face_ver = DriverVerification.objects.filter(
         driver=profile, verification_type=DriverVerification.TYPE_FACE_MATCH
     ).first()
-    assert face_ver is not None
-    assert face_ver.status == DriverVerification.STATUS_SUCCESS
+    assert face_ver is not None and face_ver.status == DriverVerification.STATUS_SUCCESS
+
+    dl_ver = DriverVerification.objects.filter(
+        driver=profile, verification_type=DriverVerification.TYPE_DRIVERS_LICENSE
+    ).first()
+    assert dl_ver is not None and dl_ver.status == DriverVerification.STATUS_SUCCESS
+
+    cred = DriverCred.objects.get(user=profile)
+    assert cred.drivers_license == "AAD23208212298"
+    assert cred.drivers_license_expiry == date(2028, 6, 4)
+    assert cred.is_drivers_license_expired is False
 
 
 # ─────────────────────────────────────────────────────────────
@@ -547,4 +582,120 @@ def test_no_useraccount_created_for_business_or_driver():
     purged = purge_rogue_user_accounts()
     assert purged == 1
     assert UserAccount.objects.filter(user=biz_user).exists() is False
+
+
+@pytest.mark.django_db
+def test_verify_drivers_license_dojah_fallback_to_mono_and_expiry_extraction():
+    from datetime import date
+    import requests
+    from verification import service
+
+    assert service.extract_drivers_license_expiry({"entity": {"expiry_date": "2028-05-11"}}) == date(2028, 5, 11)
+    assert service.extract_drivers_license_expiry({"data": {"expiry_date": "2026-06-04"}}) == date(2026, 6, 4)
+
+    with patch("verification.integrations.dojah.client.verify_drivers_license", side_effect=requests.HTTPError("down")) as mock_dojah, \
+         patch("verification.integrations.mono.client.verify_drivers_license") as mock_mono:
+        mock_mono.return_value = {
+            "success": True,
+            "provider_ref": "mono-ref-1",
+            "response_payload": {"license_no": "AAD23208212298", "expiry_date": "2029-01-15"},
+            "error": None,
+        }
+        res = service.verify_drivers_license(
+            license_number="AAD23208212298",
+            first_name="Samuel",
+            last_name="Olamide",
+            dob="1999-12-21",
+        )
+        assert res["success"] is True
+        assert res["provider"] == "mono"
+        mock_dojah.assert_called_once_with("AAD23208212298", "Samuel", "Olamide", "1999-12-21")
+        mock_mono.assert_called_once_with("AAD23208212298", "Samuel", "Olamide", "1999-12-21")
+        assert service.extract_drivers_license_expiry(res["data"]) == date(2029, 1, 15)
+
+
+@pytest.mark.django_db
+def test_drivers_license_endpoint_and_admin_driver_lookup_display_expiry():
+    from datetime import date, timedelta
+    from django.utils import timezone
+    from rest_framework.test import APIClient
+    from accounts.models import DriverCred, DriverVerification
+    from admin_api.models import AppAdmin
+
+    driver_user = User.objects.create_user(
+        email="dl_driver@example.com",
+        phone_number="+2348061112222",
+        password="Password123!",
+    )
+    driver = DriverProfile.objects.create(
+        user=driver_user,
+        first_name="Tunde",
+        last_name="Bakare",
+        birth_date=date(1992, 3, 14),
+    )
+
+    driver_client = APIClient()
+    driver_client.force_authenticate(user=driver_user)
+
+    past_date = (timezone.localdate() - timedelta(days=30)).isoformat()
+    with patch("verification.service.verify_drivers_license") as mock_verify:
+        mock_verify.return_value = {
+            "success": True,
+            "provider": "mono",
+            "data": {"tracking_id": "trk-1", "expiry_date": past_date},
+            "attempts": [{"provider": "dojah", "error": "timeout"}],
+        }
+        resp = driver_client.post(
+            "/api/verify/driver/drivers-license/",
+            {"license_number": "LAG99887766"},
+            format="json",
+        )
+        assert resp.status_code == 200
+        assert resp.data["success"] is True
+        assert resp.data["provider"] == "mono"
+        assert resp.data["drivers_license_expiry"] == past_date
+
+    # Driver profile lookup exposes license + expiry + expired flag
+    prof_resp = driver_client.get("/api/driver/profile/")
+    assert prof_resp.status_code == 200
+    assert prof_resp.data["data"]["drivers_license"] == "LAG99887766"
+    assert prof_resp.data["data"]["drivers_license_expiry"] == past_date
+    assert prof_resp.data["data"]["is_drivers_license_expired"] is True
+
+    # Admin driver list, filter, detail, and user detail expose license + expiry + verification
+    admin_user = User.objects.create_user(
+        email="dl_admin@example.com",
+        phone_number="+2348063334444",
+        password="Password123!",
+        is_staff=True,
+    )
+    AppAdmin.objects.create(user=admin_user, name="DL Admin", role=AppAdmin.Role.ADMIN)
+    admin_client = APIClient()
+    login = admin_client.post(
+        "/api/admin/login/",
+        {"phone_number": "+2348063334444", "password": "Password123!"},
+        format="json",
+    )
+    admin_client.credentials(HTTP_AUTHORIZATION=f"Bearer {login.data['access']}")
+
+    expired_list = admin_client.get("/api/admin/employees/drivers/?license_expired=true")
+    assert expired_list.status_code == 200
+    assert len(expired_list.data["results"]) == 1
+    row = expired_list.data["results"][0]
+    assert row["drivers_license"] == "LAG99887766"
+    assert row["drivers_license_expiry"] == past_date
+    assert row["is_drivers_license_expired"] is True
+
+    not_expired_list = admin_client.get("/api/admin/employees/drivers/?license_expired=false")
+    assert not_expired_list.status_code == 200
+    assert len(not_expired_list.data["results"]) == 0
+
+    detail = admin_client.get(f"/api/admin/employees/drivers/{driver.id}/")
+    assert detail.status_code == 200
+    assert detail.data["drivers_license"] == "LAG99887766"
+    assert detail.data["drivers_license_expiry"] == past_date
+    assert detail.data["is_drivers_license_expired"] is True
+    assert detail.data["drivers_license_verification"]["status"] == DriverVerification.STATUS_SUCCESS
+    assert detail.data["drivers_license_verification"]["provider_name"] == "mono"
+
 

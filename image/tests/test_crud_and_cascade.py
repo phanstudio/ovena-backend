@@ -1,11 +1,11 @@
 from datetime import timedelta
 
 import pytest
-from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from accounts.models import Business, DriverDocument, DriverProfile
+from accounts.models import Business
+from admin_api.models import AppAdmin
 from image.models import ImageAsset
 from image.sync import register_asset_for_field
 from image.tasks import cleanup_stale_pending_uploads, purge_expired_support_attachments
@@ -14,19 +14,28 @@ from menu.models import BaseItem, Menu, MenuCategory, MenuItem
 from support_center.models import SupportTicket, SupportTicketAttachment, SupportTicketMessage
 
 
+@pytest.mark.django_db
+def test_general_api_images_route_is_removed(business_admin_setup):
+    client, _, _, _ = business_admin_setup
+    assert client.get("/api/images/").status_code == 404
+    assert client.post("/api/images/presign/", {"files": []}, format="json").status_code == 404
+
+
 @pytest.mark.django_db(transaction=True)
-def test_image_crud_direct_upload_replace_and_cascade_delete(
-    business_admin_setup, in_memory_media_storages
+def test_admin_image_crud_replace_and_cascade_delete(
+    app_admin_client, business_admin_setup, in_memory_media_storages
 ):
-    client, user, business, _ = business_admin_setup
+    admin_client, _ = app_admin_client(role=AppAdmin.Role.ADMIN)
+    _, _, business, _ = business_admin_setup
     pub = in_memory_media_storages["default"]
 
-    # 1. CREATE (direct multipart upload)
-    resp = client.post(
-        "/api/images/",
+    # 1. CREATE via admin endpoint
+    resp = admin_client.post(
+        "/api/admin/images/",
         {
             "file": make_uploaded_image("burger.png", size=(40, 30)),
             "purpose": ImageAsset.PURPOSE_MENU_ITEM,
+            "business_id": business.id,
         },
         format="multipart",
     )
@@ -40,7 +49,7 @@ def test_image_crud_direct_upload_replace_and_cascade_delete(
     rel_first = first_key.removeprefix("media/")
     assert pub.exists(rel_first)
 
-    # Link a BaseItem and MenuItem to this URL (simulate menu registration)
+    # Link a BaseItem and MenuItem to this URL
     base = BaseItem.objects.create(
         business=business, name="Burger", default_price=1500, image=first_url
     )
@@ -50,28 +59,23 @@ def test_image_crud_direct_upload_replace_and_cascade_delete(
         category=cat, base_item=base, custom_name="Cheese Burger", price=1800, image=first_url
     )
 
-    # 2. LIST & RETRIEVE (scoped to caller/business)
-    list_resp = client.get("/api/images/?purpose=menu_item")
+    # 2. LIST & RETRIEVE (admin-only)
+    list_resp = admin_client.get("/api/admin/images/?purpose=menu_item")
     assert list_resp.status_code == 200
     assert list_resp.data["count"] == 1
 
-    detail_resp = client.get(f"/api/images/{asset_id}/")
+    detail_resp = admin_client.get(f"/api/admin/images/{asset_id}/")
     assert detail_resp.status_code == 200
     assert detail_resp.data["id"] == asset_id
 
-    # Another unrelated user cannot access this asset
-    other_client = APIClient()
-    from accounts.models import User
-
-    other_user = User.objects.create_user(
-        email="other@example.com", phone_number="+2348099900011", password="Password123!"
-    )
-    other_client.force_authenticate(user=other_user)
-    assert other_client.get(f"/api/images/{asset_id}/").status_code == 404
+    # Non-admin business user cannot access admin images
+    biz_client = APIClient()
+    biz_client.force_authenticate(user=business.admin.user)
+    assert biz_client.get(f"/api/admin/images/{asset_id}/").status_code in (401, 403)
 
     # 3. PATCH (replace file -> updates BaseItem & MenuItem URLs + deletes old file on commit)
-    patch_resp = client.patch(
-        f"/api/images/{asset_id}/",
+    patch_resp = admin_client.patch(
+        f"/api/admin/images/{asset_id}/",
         {"file": make_uploaded_image("burger_v2.png", size=(64, 64))},
         format="multipart",
     )
@@ -88,7 +92,7 @@ def test_image_crud_direct_upload_replace_and_cascade_delete(
     assert item.image == second_url
 
     # 4. DELETE (cascade-clears BaseItem.image & MenuItem.image so no dead URL remains!)
-    del_resp = client.delete(f"/api/images/{asset_id}/")
+    del_resp = admin_client.delete(f"/api/admin/images/{asset_id}/")
     assert del_resp.status_code == 204
     assert not ImageAsset.objects.filter(id=asset_id).exists()
     assert not pub.exists(second_key.removeprefix("media/"))
@@ -99,17 +103,18 @@ def test_image_crud_direct_upload_replace_and_cascade_delete(
     assert item.image is None
 
 
-@pytest.mark.django_db(transaction=True)
-def test_presign_under_media_and_confirm_flow(business_admin_setup, in_memory_media_storages):
+@pytest.mark.django_db
+def test_business_presigned_upload_url_under_media(business_admin_setup):
     client, _, business, _ = business_admin_setup
-    pub = in_memory_media_storages["default"]
 
-    # Presign requires auth
     anon = APIClient()
-    assert anon.post("/api/images/presign/", {"files": []}, format="json").status_code == 401
+    assert (
+        anon.post("/api/accounts/onboard/batch-gen-url/", {"files": []}, format="json").status_code
+        == 401
+    )
 
     presign_resp = client.post(
-        "/api/images/presign/",
+        "/api/accounts/onboard/batch-gen-url/",
         {
             "files": [
                 {"ref_id": "img1", "content_type": "image/png", "file_size": 1234},
@@ -119,26 +124,11 @@ def test_presign_under_media_and_confirm_flow(business_admin_setup, in_memory_me
     )
     assert presign_resp.status_code == 200
     entry = presign_resp.data["urls"][0]
-    assert entry["key"].startswith(f"media/businesses/{business.id}/uploads/")
+    assert entry["key"].startswith(f"media/businesses/{business.id}/menu/")
     assert "/media/businesses/" in entry["public_url"]
 
     asset = ImageAsset.objects.get(id=entry["asset_id"])
     assert asset.status == ImageAsset.STATUS_PENDING
-
-    # Confirm before object exists fails cleanly
-    fail_confirm = client.post(
-        "/api/images/confirm/", {"asset_ids": [str(asset.id)]}, format="json"
-    )
-    assert fail_confirm.status_code == 400
-
-    # Simulate client PUT to storage, then confirm
-    pub.save(entry["key"].removeprefix("media/"), make_uploaded_image("uploaded.png"))
-    ok_confirm = client.post(
-        "/api/images/confirm/", {"asset_ids": [str(asset.id)]}, format="json"
-    )
-    assert ok_confirm.status_code == 200
-    asset.refresh_from_db()
-    assert asset.status == ImageAsset.STATUS_ACTIVE
 
 
 @pytest.mark.django_db(transaction=True)

@@ -95,6 +95,12 @@ class OnboardingPhase2InputSerializer(serializers.Serializer):
     guarantor2_name = serializers.CharField(max_length=160)
     guarantor2_phone = serializers.CharField(max_length=18)
 
+    def validate_drivers_license(self, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise serializers.ValidationError("Driver's license number cannot be blank.")
+        return cleaned
+
     def validate_nin(self, value):
         if not value.isdigit():
             raise serializers.ValidationError("NIN must be 11 digits.")
@@ -109,7 +115,9 @@ class OnboardingPhase2InputSerializer(serializers.Serializer):
 class OnboardingPhase2OutputSerializer(serializers.Serializer):
     phase = serializers.IntegerField(default=2)
     status = serializers.CharField()
-    drivers_license_url = serializers.CharField()
+    drivers_license_no = serializers.CharField(required=False, allow_blank=True)
+    drivers_license_verification_status = serializers.CharField(required=False, allow_blank=True)
+    drivers_license_expiry = serializers.DateField(required=False, allow_null=True)
     selfie_url = serializers.CharField(required=False, allow_blank=True)
     nin_last4 = serializers.CharField()
     bvn_last4 = serializers.CharField()

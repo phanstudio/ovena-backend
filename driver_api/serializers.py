@@ -29,6 +29,9 @@ class DriverProfileSerializer(serializers.Serializer):
     vehicle_make = serializers.CharField(required=False, allow_blank=True)
     vehicle_type = serializers.CharField(required=False, allow_blank=True)
     vehicle_number = serializers.CharField(required=False, allow_blank=True)
+    drivers_license = serializers.CharField(read_only=True, required=False)
+    drivers_license_expiry = serializers.DateField(read_only=True, required=False, allow_null=True)
+    is_drivers_license_expired = serializers.BooleanField(read_only=True, required=False, allow_null=True)
 
 
 class AvailabilitySlotSerializer(serializers.ModelSerializer):

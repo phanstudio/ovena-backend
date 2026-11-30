@@ -69,6 +69,22 @@ class PlateNumberSerializer(serializers.Serializer):
     )
 
 
+class DriversLicenseVerificationSerializer(serializers.Serializer):
+    license_number = serializers.CharField(
+        max_length=50,
+        help_text="Nigerian driver's license number",
+    )
+    first_name = serializers.CharField(max_length=80, required=False, allow_blank=True)
+    last_name = serializers.CharField(max_length=80, required=False, allow_blank=True)
+    dob = serializers.DateField(required=False, allow_null=True, help_text="Format: YYYY-MM-DD")
+
+    def validate_license_number(self, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise serializers.ValidationError("Driver's license number cannot be blank.")
+        return cleaned
+
+
 # ──────────────────────────────────────────────
 # BUSINESS SERIALIZERS
 # ──────────────────────────────────────────────

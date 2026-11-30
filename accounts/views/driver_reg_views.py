@@ -370,19 +370,8 @@ class OnboardingPhase2View(GenericAPIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
-        # data["drivers_license"]
-        # we need verify drivers license
-
-        # verification_service.verify_plate_number
-
-        # ── Driver's license & selfie documents (Private storage + Pillow validation) ──
+        # ── Selfie document (Private storage + Pillow validation) ──
         try:
-            # license_doc, _ = DriverDocument.objects.get_or_create(
-            #     driver=profile,
-            #     doc_type=DriverDocument.DOC_DRIVERS_LICENSE,
-            # )
-            # license_url = _replace_driver_doc_file(license_doc, data["drivers_license"], request.user)
-
             selfie_doc, _ = DriverDocument.objects.get_or_create(
                 driver=profile,
                 doc_type=DriverDocument.DOC_SELFIE,
@@ -390,6 +379,38 @@ class OnboardingPhase2View(GenericAPIView):
             selfie_url = _replace_driver_doc_file(selfie_doc, data["verified_selfie"], request.user)
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        # ── Driver's License verification: Dojah first, Mono fallback ──
+        dob_str = profile.birth_date.isoformat() if profile.birth_date else ""
+        dl_number = data["drivers_license"]
+        dl_result = verification_service.verify_drivers_license(
+            license_number=dl_number,
+            first_name=profile.first_name or "",
+            last_name=profile.last_name or "",
+            dob=dob_str,
+        )
+        dl_ver, _ = DriverVerification.objects.update_or_create(
+            driver=profile,
+            verification_type=DriverVerification.TYPE_DRIVERS_LICENSE,
+            defaults={
+                "status": DriverVerification.STATUS_SUCCESS if dl_result["success"] else DriverVerification.STATUS_FAILED,
+                "provider_name": dl_result["provider"] or "",
+                "provider_ref": _ref_from(dl_result),
+                "request_payload": {
+                    "license_number": f"***{dl_number[-4:]}" if len(dl_number) > 4 else dl_number,
+                    "first_name": profile.first_name or "",
+                    "last_name": profile.last_name or "",
+                    "dob": dob_str,
+                },
+                "response_payload": dl_result["data"] if dl_result["success"] else {"attempts": dl_result["attempts"]},
+                "completed_at": timezone.now(),
+            },
+        )
+        dl_expiry = (
+            verification_service.extract_drivers_license_expiry(dl_result["data"])
+            if dl_result["success"]
+            else None
+        )
 
         # ── NIN verification: Dojah first, Mono fallback ──
         nin_result = verification_service.verify_nin(data["nin"])
@@ -446,20 +467,24 @@ class OnboardingPhase2View(GenericAPIView):
             },
         )
 
-        # ── Store last4 in DriverCred ──
+        # ── Store last4 & license info in DriverCred ──
         cred, _ = DriverCred.objects.get_or_create(user=profile)
         cred.nin_last4 = data["nin"][-4:]
         cred.bvn_last4 = data["bvn"][-4:]
-        cred.license = data["drivers_license"]
+        cred.drivers_license = dl_number
+        cred_update_fields = [
+            "nin_last4", "bvn_last4", "drivers_license",
+            "guarantor1_name", "guarantor1_phone",
+            "guarantor2_name", "guarantor2_phone",
+        ]
+        if dl_expiry is not None:
+            cred.drivers_license_expiry = dl_expiry
+            cred_update_fields.append("drivers_license_expiry")
         cred.guarantor1_name = data["guarantor1_name"]
         cred.guarantor1_phone = data["guarantor1_phone"]
         cred.guarantor2_name = data["guarantor2_name"]
         cred.guarantor2_phone = data["guarantor2_phone"]
-        cred.save(update_fields=[
-            "nin_last4", "bvn_last4",
-            "guarantor1_name", "guarantor1_phone",
-            "guarantor2_name", "guarantor2_phone",
-        ])
+        cred.save(update_fields=cred_update_fields)
 
         # ── Vehicle info on DriverProfile ──
         profile.vehicle_type = data["vehicle_type"]
@@ -469,8 +494,9 @@ class OnboardingPhase2View(GenericAPIView):
 
         # ── Snapshot ──
         answers["phase_2"] = {
-            # "drivers_license_url": license_url or "",
-            "drivers_license_no": data["drivers_license"],         
+            "drivers_license_no": dl_number,
+            "drivers_license_verification_status": dl_ver.status,
+            "drivers_license_expiry": dl_expiry.isoformat() if dl_expiry else None,
             "selfie_url": selfie_url or "",
             "nin_last4": data["nin"][-4:],
             "bvn_last4": data["bvn"][-4:],
