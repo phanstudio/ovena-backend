@@ -109,6 +109,23 @@ def verify_plate_number(plate_number: str) -> dict:
     return _get("/api/v1/kyc/plate_number", params={"plate_number": plate_number})
 
 
+def verify_drivers_license(
+    license_number: str,
+    first_name: str = None,
+    last_name: str = None,
+    dob: str = None,
+) -> dict:
+    """Look up a Nigerian Driver's License via Dojah."""
+    params = {"license_number": license_number}
+    if first_name:
+        params["first_name"] = first_name
+    if last_name:
+        params["last_name"] = last_name
+    if dob:
+        params["dob"] = dob
+    return _get("/api/v1/kyc/dl", params=params)
+
+
 # ──────────────────────────────────────────────
 # BUSINESS VERIFICATIONS
 # ──────────────────────────────────────────────

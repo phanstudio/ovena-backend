@@ -66,6 +66,14 @@ from .notifications import (
 from .settings import (
     AdminSystemSettingsView,
 )
+from .images import (
+    AdminImageListCreateView,
+    AdminImageDetailView,
+    AdminImageBulkDeleteView,
+    AdminImageStatsView,
+    AdminImageCleanupOrphansView,
+    AdminBusinessImagesManageView,
+)
 
 from .orders import *
 
@@ -118,4 +126,10 @@ __all__ = [
     "AdminNotificationListView",
     "AdminSendNotificationView",
     "AdminSystemSettingsView",
+    "AdminImageListCreateView",
+    "AdminImageDetailView",
+    "AdminImageBulkDeleteView",
+    "AdminImageStatsView",
+    "AdminImageCleanupOrphansView",
+    "AdminBusinessImagesManageView",
 ]

@@ -45,6 +45,14 @@ urlpatterns = [
     path("employees/businesses/<int:business_id>/", views.AdminBusinessUpdateView.as_view(), name="admin-business-update"),
     path("employees/businesses/<int:business_id>/status/", views.AdminBusinessStatusView.as_view(), name="admin-business-status"),
     path("employees/businesses/<int:business_id>/commission/", views.AdminBusinessCommissionView.as_view(), name="admin-business-commission"),
+    path("employees/businesses/<int:business_id>/images/", views.AdminBusinessImagesManageView.as_view(), name="admin-business-images"),
+
+    # image management
+    path("images/", views.AdminImageListCreateView.as_view(), name="admin-images"),
+    path("images/stats/", views.AdminImageStatsView.as_view(), name="admin-images-stats"),
+    path("images/bulk-delete/", views.AdminImageBulkDeleteView.as_view(), name="admin-images-bulk-delete"),
+    path("images/cleanup-orphans/", views.AdminImageCleanupOrphansView.as_view(), name="admin-images-cleanup-orphans"),
+    path("images/<uuid:asset_id>/", views.AdminImageDetailView.as_view(), name="admin-image-detail"),
 
     # withdrawals system
     path("withdrawals/", views.AdminWithdrawalListView.as_view(), name="admin-withdrawals"),

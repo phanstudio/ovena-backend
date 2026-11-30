@@ -121,6 +121,7 @@ class MenuItemSimpleSerializer(serializers.ModelSerializer):
     price = serializers.DecimalField(
         source='effective_price', max_digits=10, decimal_places=2, read_only=True
     )
+    image = serializers.URLField(source='effective_image', read_only=True)
 
     class Meta:
         model = MenuItem

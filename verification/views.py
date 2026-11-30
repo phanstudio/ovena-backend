@@ -17,6 +17,7 @@ from .serializers import (
     AccountNumberSerializer,
     FaceMatchSerializer,
     PlateNumberSerializer,
+    DriversLicenseVerificationSerializer,
     TINVerificationSerializer,
     RCNumberSerializer,
     BusinessBVNSerializer,
@@ -27,6 +28,7 @@ from .serializers import (
 from . import service
 
 from accounts.models import (
+    DriverCred,
     DriverVerification,
     BusinessVerification,
     BusinessOnboardStatus,
@@ -241,6 +243,67 @@ class PlateNumberVerificationView(BaseDriverAPIView):
 
         result = service.verify_plate_number(serializer.validated_data["plate_number"])
         return _verification_response(result)
+
+
+class DriversLicenseVerificationView(BaseDriverAPIView):
+    """
+    POST /api/verify/driver/drivers-license/
+    Verify a driver's license via Dojah (primary) / Mono (fallback) using
+    license_number, first_name, last_name, and dob, and store expiry date on DriverCred.
+    """
+
+    serializer_class = DriversLicenseVerificationSerializer
+
+    def post(self, request):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        driver = self.get_driver(request)
+        data = serializer.validated_data
+
+        license_number = data["license_number"]
+        first_name = (data.get("first_name") or driver.first_name or "").strip()
+        last_name = (data.get("last_name") or driver.last_name or "").strip()
+        dob = (
+            data["dob"].isoformat()
+            if data.get("dob")
+            else (driver.birth_date.isoformat() if driver.birth_date else "")
+        )
+
+        result = service.verify_drivers_license(
+            license_number=license_number,
+            first_name=first_name,
+            last_name=last_name,
+            dob=dob,
+        )
+        _record_driver_verification(
+            driver,
+            DriverVerification.TYPE_DRIVERS_LICENSE,
+            result,
+            request_payload={
+                "license_number": f"***{license_number[-4:]}" if len(license_number) > 4 else license_number,
+                "first_name": first_name,
+                "last_name": last_name,
+                "dob": dob,
+            },
+        )
+
+        expiry_date = (
+            service.extract_drivers_license_expiry(result.get("data"))
+            if result["success"]
+            else None
+        )
+        cred, _ = DriverCred.objects.get_or_create(user=driver)
+        cred.drivers_license = license_number
+        update_fields = ["drivers_license"]
+        if expiry_date is not None:
+            cred.drivers_license_expiry = expiry_date
+            update_fields.append("drivers_license_expiry")
+        cred.save(update_fields=update_fields)
+
+        resp = _verification_response(result)
+        resp.data["drivers_license_expiry"] = expiry_date.isoformat() if expiry_date else None
+        return resp
 
 
 # ──────────────────────────────────────────────

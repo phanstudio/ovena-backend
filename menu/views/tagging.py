@@ -16,7 +16,12 @@ from menu.serializers.input_ser.categories import (
     TagGroupSerializer, GlobalTagSerializer, CategorySearchInputSerializer
 )
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
+from rest_framework.exceptions import ValidationError as DRFValidationError
 from customer_api.views import BaseCustomerAPIView
+from image.models import ImageAsset
+from image.services import S3StorageService
+from image.sync import register_asset_for_field, remove_assets_for_keys_or_urls
+from image.views import ImageMixin
 from menu.views.main import LocationDependantMixin
 from collections import defaultdict
 from django.db.models import Exists, OuterRef
@@ -125,16 +130,84 @@ class NewTagSuggestionsView(BaseAppAdminAPIView):
         )
 
 
-class TagGroupListCreateView(BaseAppAdminAPIView, ListCreateAPIView):
+class TagGroupListCreateView(ImageMixin, BaseAppAdminAPIView, ListCreateAPIView):
     queryset = TagGroup.objects.prefetch_related("tags").all()
     serializer_class = TagGroupSerializer
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
+    def perform_create(self, serializer):
+        uploaded = self.request.FILES.get("images")
+        width, height = (None, None)
+        if uploaded is not None:
+            try:
+                width, height = self.validate_image(uploaded)
+            except ValueError as exc:
+                raise DRFValidationError({"images": [str(exc)]}) from exc
 
-class TagGroupDetailView(BaseAppAdminAPIView, RetrieveUpdateDestroyAPIView):
+        instance = serializer.save()
+        if uploaded is not None and instance.images:
+            register_asset_for_field(
+                instance,
+                "images",
+                purpose=ImageAsset.PURPOSE_CATEGORY,
+                storage_alias=ImageAsset.STORAGE_PUBLIC,
+                uploaded_by=self.request.user,
+                content_type=getattr(uploaded, "content_type", "") or "",
+                file_size=getattr(uploaded, "size", 0) or 0,
+                width=width,
+                height=height,
+                original_filename=getattr(uploaded, "name", "") or "",
+            )
+
+
+class TagGroupDetailView(ImageMixin, BaseAppAdminAPIView, RetrieveUpdateDestroyAPIView):
     queryset = TagGroup.objects.prefetch_related("tags").all()
     serializer_class = TagGroupSerializer
     parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def perform_update(self, serializer):
+        instance = serializer.instance
+        uploaded = self.request.FILES.get("images")
+        width, height = (None, None)
+        old_key = ""
+        if uploaded is not None:
+            try:
+                width, height = self.validate_image(uploaded)
+            except ValueError as exc:
+                raise DRFValidationError({"images": [str(exc)]}) from exc
+            if instance.images and getattr(instance.images, "name", None):
+                old_key = S3StorageService.build_full_key(
+                    instance.images.name, ImageAsset.STORAGE_PUBLIC
+                )
+
+        updated = serializer.save()
+        if uploaded is not None:
+            new_key = (
+                S3StorageService.build_full_key(
+                    updated.images.name, ImageAsset.STORAGE_PUBLIC
+                )
+                if (updated.images and getattr(updated.images, "name", None))
+                else ""
+            )
+            if old_key and old_key != new_key:
+                remove_assets_for_keys_or_urls(
+                    [old_key], storage_alias=ImageAsset.STORAGE_PUBLIC
+                )
+                S3StorageService.schedule_delete_keys(
+                    [old_key], storage_alias=ImageAsset.STORAGE_PUBLIC
+                )
+            register_asset_for_field(
+                updated,
+                "images",
+                purpose=ImageAsset.PURPOSE_CATEGORY,
+                storage_alias=ImageAsset.STORAGE_PUBLIC,
+                uploaded_by=self.request.user,
+                content_type=getattr(uploaded, "content_type", "") or "",
+                file_size=getattr(uploaded, "size", 0) or 0,
+                width=width,
+                height=height,
+                original_filename=getattr(uploaded, "name", "") or "",
+            )
 
 
 class GlobalTagListView(BaseAppAdminAPIView, ListAPIView):

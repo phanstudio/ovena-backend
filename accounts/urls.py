@@ -10,7 +10,7 @@ from .views import (
 from .views import driver_reg_views
 from .views import business_reg_views
 from .views import security_views
-from image.views import BatchGenerateBuisnessURLView
+from image.views import BatchGenerateBusinessURLView
 
 token_urls = [
     path("rotate-token/", jwt_views.RotateTokenView.as_view(), name="rotate-token"),
@@ -35,7 +35,7 @@ buisness_onboarding_urls = [
     path("phase1/", business_reg_views.RestaurantPhase1RegisterView.as_view(), name="business-register-phase1"),
     path("phase2/", business_reg_views.RestaurantPhase2OnboardingView.as_view(), name="business-register-phase2"),
     path("phase3/", business_reg_views.RegisterMenusPhase3View.as_view(), name="business-register-menus-ob"),
-    path("batch-gen-url/", BatchGenerateBuisnessURLView.as_view(), name="business-batch-generate-url"),
+    path("batch-gen-url/", BatchGenerateBusinessURLView.as_view(), name="business-batch-generate-url"),
     path("status/", business_reg_views.BusinessOnboardingStatusView.as_view(), name="business-onboard-status"),
 ]
 

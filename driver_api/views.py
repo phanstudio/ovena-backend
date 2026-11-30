@@ -98,6 +98,7 @@ class DriverProfileView(BaseDriverAPIView): # delete later
     @extend_schema(responses=DriverProfileSerializer)
     def get(self, request):
         driver = self.get_driver(request)
+        creds = getattr(driver, "driver_creds", None)
         payload = {
             "first_name": driver.first_name,
             "last_name": driver.last_name,
@@ -109,6 +110,15 @@ class DriverProfileView(BaseDriverAPIView): # delete later
             "vehicle_make": driver.vehicle_make or "",
             "vehicle_type": driver.vehicle_type or "",
             "vehicle_number": driver.vehicle_number or "", # mark for removal
+            "drivers_license": creds.drivers_license if creds else "",
+            "drivers_license_expiry": (
+                creds.drivers_license_expiry.isoformat()
+                if (creds and creds.drivers_license_expiry)
+                else None
+            ),
+            "is_drivers_license_expired": (
+                creds.is_drivers_license_expired if creds else None
+            ),
             # add sincee joined
             # succesdelivery percent
             # number of deliveries

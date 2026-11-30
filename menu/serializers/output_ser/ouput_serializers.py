@@ -18,9 +18,10 @@ class VariantGroupSerializer(serializers.ModelSerializer):
 
 class MenuItemAddonSerializer(serializers.ModelSerializer):
     name = serializers.SerializerMethodField()
+    image = serializers.URLField(source="base_item.image", read_only=True)
     class Meta:
         model = MenuItemAddon
-        fields = ["id", "name", "price"]
+        fields = ["id", "name", "price", "image"]
     
     def get_name(self, obj):
         return obj.base_item.name
@@ -35,6 +36,7 @@ class MenuItemAddonGroupSerializer(serializers.ModelSerializer):
 class MenuItemSerializer(serializers.ModelSerializer):
     variant_groups = VariantGroupSerializer(many=True, read_only=True)
     addon_groups = MenuItemAddonGroupSerializer(many=True, read_only=True)
+    image = serializers.URLField(source="effective_image", read_only=True)
 
     class Meta:
         model = MenuItem

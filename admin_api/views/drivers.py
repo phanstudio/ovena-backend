@@ -57,7 +57,7 @@ class AdminDriverListView(BaseAppAdminAPIView, ListAPIView):
     pagination_class = StandardResultsSetPagination
 
     def get_queryset(self):
-        qs = _annotated_drivers_queryset("user").order_by("-created_at")
+        qs = _annotated_drivers_queryset("user", "driver_creds").order_by("-created_at")
 
         status_filter = (self.request.query_params.get("status") or "").strip().lower()
         if status_filter == "online":
@@ -68,6 +68,13 @@ class AdminDriverListView(BaseAppAdminAPIView, ListAPIView):
             qs = qs.filter(is_online=True, is_available=True)
         elif status_filter == "busy":
             qs = qs.filter(is_online=True, is_available=False)
+
+        license_expired = (self.request.query_params.get("license_expired") or "").strip().lower()
+        today = timezone.localdate()
+        if license_expired == "true":
+            qs = qs.filter(driver_creds__drivers_license_expiry__lt=today)
+        elif license_expired == "false":
+            qs = qs.filter(driver_creds__drivers_license_expiry__gte=today)
 
         search = self.request.query_params.get("search") or self.request.query_params.get("q")
         qs = search_drivers_queryset(qs, search)
@@ -85,6 +92,7 @@ class AdminDriverDetailView(BaseAppAdminAPIView):
     def get(self, request, driver_id: int):
         driver = (
             _annotated_drivers_queryset("user", "driver_creds", "current_order")
+            .prefetch_related("verifications")
             .filter(id=driver_id)
             .first()
         )
@@ -296,7 +304,7 @@ class AdminDriverDocumentDetailView(BaseAppAdminAPIView):
 class AdminDriverDocumentReviewView(BaseAppAdminAPIView, _AppAdminRoleGuardMixin):
     """
     POST /api/admin/employees/drivers/<driver_id>/documents/<document_id>/review/
-    Approve or reject a specific driver document (bag, selfie, license).
+    Approve or reject a specific driver document (bag, selfie, profile_pic).
     """
     allowed_roles = {AppAdmin.Role.SUPPORT, AppAdmin.Role.SUPERVISOR, AppAdmin.Role.ADMIN, AppAdmin.Role.OPERATIONS, AppAdmin.Role.OWNER}
     serializer_class = AdminDriverDocumentReviewSerializer

@@ -50,7 +50,10 @@ from ratings.models import BranchRating
 from common.phone.utils import get_phone_number
 from addresses.utils import checkset_location
 from image.views import ImageMixin
-from image.mixin import S3ImageManagedMixin, BuilkS3ImageManagedMixin
+from image.mixin import S3ImageManagedMixin, BulkS3ImageManagedMixin
+from image.models import ImageAsset
+from image.sync import register_asset_for_field
+from image.utils import get_image
 
 from abc import ABC
 import msgpack
@@ -450,7 +453,7 @@ class BuisnessAdminUpdateReceiverView(BaseBuisAdminAPIView):
         return Response({"detail": "User updated."})
 
 
-class BuisnessUpdateView(BaseBuisAdminAPIView, ImageMixin, BuilkS3ImageManagedMixin):
+class BuisnessUpdateView(BaseBuisAdminAPIView, ImageMixin, BulkS3ImageManagedMixin):
     serializer_class = InS.BusinessUpdateSerializer
 
     def patch(self, request):
@@ -476,14 +479,15 @@ class BuisnessUpdateView(BaseBuisAdminAPIView, ImageMixin, BuilkS3ImageManagedMi
         business_logo = request.FILES.get("business_logo")
 
         save_kwargs = {}
+        dims = {}
 
         try:
             if business_image:
-                self.validate_image(business_image)
+                dims["business_image"] = self.validate_image(business_image)
                 save_kwargs["business_image"] = business_image
 
             if business_logo:
-                self.validate_image(business_logo)
+                dims["business_logo"] = self.validate_image(business_logo)
                 save_kwargs["business_logo"] = business_logo
         except ValueError as e:
             return Response(
@@ -492,9 +496,30 @@ class BuisnessUpdateView(BaseBuisAdminAPIView, ImageMixin, BuilkS3ImageManagedMi
             )
 
         try:
-            self.update_image_field(business, save_kwargs, False)
             with transaction.atomic():
-                serializer.save(**save_kwargs)
+                if save_kwargs:
+                    self.update_image_field(business, save_kwargs, False)
+                updated_business = serializer.save(**save_kwargs)
+                for field_name, file_obj in save_kwargs.items():
+                    purpose = (
+                        ImageAsset.PURPOSE_BUSINESS_IMAGE
+                        if field_name == "business_image"
+                        else ImageAsset.PURPOSE_BUSINESS_LOGO
+                    )
+                    w, h = dims[field_name]
+                    register_asset_for_field(
+                        updated_business,
+                        field_name,
+                        purpose=purpose,
+                        storage_alias=ImageAsset.STORAGE_PUBLIC,
+                        uploaded_by=user,
+                        business=updated_business,
+                        content_type=getattr(file_obj, "content_type", "") or "",
+                        file_size=getattr(file_obj, "size", 0) or 0,
+                        width=w,
+                        height=h,
+                        original_filename=getattr(file_obj, "name", "") or "",
+                    )
 
             return Response(
                 {"detail": "Business updated successfully."},
@@ -1147,14 +1172,11 @@ class BusinessTransactionHistoryView(BaseBuisAdminAPIView):
         )
 
 
-class UpdateBusinessImagesView(BaseBuisAdminAPIView, ImageMixin, BuilkS3ImageManagedMixin):
+class UpdateBusinessImagesView(BaseBuisAdminAPIView, ImageMixin, BulkS3ImageManagedMixin):
     
     def patch(self, request):
         business_admin = self.get_buisnessadmn(request)
         restaurant = business_admin.business
-
-        print(request.data)
-        print(request.FILES)
 
         business_image = request.FILES.get("business_image")
         business_logo = request.FILES.get("business_logo")
@@ -1169,30 +1191,40 @@ class UpdateBusinessImagesView(BaseBuisAdminAPIView, ImageMixin, BuilkS3ImageMan
             )
 
         save_kwargs = {}
+        dims = {}
 
         try:
             with transaction.atomic():
-
-                # BUSINESS IMAGE
                 if business_image:
-                    self.validate_image(business_image)
+                    dims["business_image"] = self.validate_image(business_image)
                     save_kwargs["business_image"] = business_image
-                    # restaurant.business_image = business_image
 
-                # BUSINESS LOGO
                 if business_logo:
-                    self.validate_image(business_logo)
+                    dims["business_logo"] = self.validate_image(business_logo)
                     save_kwargs["business_logo"] = business_logo
-                    # restaurant.business_logo = business_logo
-                
+
                 self.update_image_field(restaurant, save_kwargs)
 
-                # restaurant.save(
-                #     update_fields=[
-                #         "business_image",
-                #         "business_logo",
-                #     ]
-                # )
+                for field_name, file_obj in save_kwargs.items():
+                    purpose = (
+                        ImageAsset.PURPOSE_BUSINESS_IMAGE
+                        if field_name == "business_image"
+                        else ImageAsset.PURPOSE_BUSINESS_LOGO
+                    )
+                    w, h = dims[field_name]
+                    register_asset_for_field(
+                        restaurant,
+                        field_name,
+                        purpose=purpose,
+                        storage_alias=ImageAsset.STORAGE_PUBLIC,
+                        uploaded_by=request.user,
+                        business=restaurant,
+                        content_type=getattr(file_obj, "content_type", "") or "",
+                        file_size=getattr(file_obj, "size", 0) or 0,
+                        width=w,
+                        height=h,
+                        original_filename=getattr(file_obj, "name", "") or "",
+                    )
 
             return Response(
                 {"detail": "Images updated successfully."},
@@ -1324,38 +1356,59 @@ class BuisnessCarouselManageView(BaseBuisAdminAPIView, ImageMixin, S3ImageManage
         image = request.FILES.get(image_name)
 
         if not image:
-            return None, Response({
+            return None, None, Response({
                     "detail": "At least one image must be uploaded."
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
         
         try:
-            self.validate_image(image)
+            dims = self.validate_image(image)
         except ValueError as e:
-            return None, Response(
+            return None, None, Response(
                 {"detail": str(e)},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         
-        return image, None
+        return image, dims, None
+
+    def _register_carousel_asset(self, sub, file_obj, dims, user, business):
+        w, h = dims
+        register_asset_for_field(
+            sub,
+            "carousel_image",
+            purpose=ImageAsset.PURPOSE_BUSINESS_CAROUSEL,
+            storage_alias=ImageAsset.STORAGE_PUBLIC,
+            uploaded_by=user,
+            business=business,
+            content_type=getattr(file_obj, "content_type", "") or "",
+            file_size=getattr(file_obj, "size", 0) or 0,
+            width=w,
+            height=h,
+            original_filename=getattr(file_obj, "name", "") or "",
+        )
 
     def post(self, request):
         business_admin = self.get_buisnessadmn(request)
         business = business_admin.business
 
-        business_carousel, error = self.get_image(request, "business_carousel")
+        business_carousel, dims, error = self.get_image(request, "business_carousel")
 
         if error:
             return error
         
         try:
-            subscription, created = BusinessSubscription.objects.update_or_create(
-                business=business,
-                defaults={
-                    "carousel_image": business_carousel,
-                }
-            )
+            with transaction.atomic():
+                sub = BusinessSubscription.objects.filter(business=business).first()
+                if sub is None:
+                    sub = BusinessSubscription.objects.create(
+                        business=business,
+                        carousel_image=business_carousel,
+                    )
+                else:
+                    self.update_image_field(sub, "carousel_image", business_carousel)
+                self._register_carousel_asset(sub, business_carousel, dims, request.user, business)
+
             return Response(
                 {"detail": "Business carousel created successfully."},
                 status=status.HTTP_200_OK,
@@ -1371,13 +1424,14 @@ class BuisnessCarouselManageView(BaseBuisAdminAPIView, ImageMixin, S3ImageManage
         business = business_admin.business
         
         try:
-            sub = BusinessSubscription.objects.filter(business=business).first()
-            if sub:
-                if not sub.banner_info:
-                    self.delete_image_field(sub, "carousel_image", False)
-                    sub.delete()
-                else:
-                    self.delete_image_field(sub, "carousel_image")
+            with transaction.atomic():
+                sub = BusinessSubscription.objects.filter(business=business).first()
+                if sub:
+                    if not sub.banner_info:
+                        self.delete_image_field(sub, "carousel_image", False)
+                        sub.delete()
+                    else:
+                        self.delete_image_field(sub, "carousel_image")
             
             return Response(
                 {"detail": "Asset attached to 'carousel_image' successfully removed."}, 
@@ -1386,7 +1440,7 @@ class BuisnessCarouselManageView(BaseBuisAdminAPIView, ImageMixin, S3ImageManage
 
         except Exception:
             return Response(
-                {"detail": "Failed to delete banner."},
+                {"detail": "Failed to delete carousel."},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
@@ -1394,16 +1448,20 @@ class BuisnessCarouselManageView(BaseBuisAdminAPIView, ImageMixin, S3ImageManage
         business_admin = self.get_buisnessadmn(request)
         business = business_admin.business
 
-        business_carousel, error = self.get_image(request, "business_carousel")
+        business_carousel, dims, error = self.get_image(request, "business_carousel")
         if error:
             return error
         
         try:
             sub = BusinessSubscription.objects.filter(business=business).first()
-            # .update(
-            #     carousel_image = business_carousel
-            # )
-            self.update_image_field(sub, "carousel_image", business_carousel)
+            if not sub:
+                return Response(
+                    {"detail": "Business carousel not found."},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            with transaction.atomic():
+                self.update_image_field(sub, "carousel_image", business_carousel)
+                self._register_carousel_asset(sub, business_carousel, dims, request.user, business)
             return Response(
                 {"detail": "Business carousel updated successfully."},
                 status=status.HTTP_200_OK,
@@ -1418,17 +1476,10 @@ class BuisnessCarouselManageView(BaseBuisAdminAPIView, ImageMixin, S3ImageManage
         business_admin = self.get_buisnessadmn(request)
         business = business_admin.business
 
-        try:
-            carousel = BusinessSubscription.objects.filter(business=business).only(
-                "carousel_image"
-            ).first()
-            return Response(
-                {"carousel_image": carousel.carousel_image.url},
-                status=status.HTTP_200_OK,
-            )
-        except Exception as e:
-            print(e)
-            return Response(
-                {"detail": "Failed to upload banner."},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        carousel = BusinessSubscription.objects.filter(business=business).only(
+            "carousel_image"
+        ).first()
+        return Response(
+            {"carousel_image": get_image(carousel.carousel_image) if carousel else None},
+            status=status.HTTP_200_OK,
+        )

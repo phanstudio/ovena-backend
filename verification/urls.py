@@ -9,6 +9,7 @@ urlpatterns = [
     path("driver/account/",      views.AccountNumberVerificationView.as_view(), name="verify-driver-account"),
     path("driver/face-match/",   views.FaceMatchView.as_view(),               name="verify-driver-face-match"),
     path("driver/plate/",        views.PlateNumberVerificationView.as_view(), name="verify-driver-plate"),
+    path("driver/drivers-license/", views.DriversLicenseVerificationView.as_view(), name="verify-driver-license"),
 
     # ── Business Verifications ────────────────────────────────────
     path("business/tin/",        views.TINVerificationView.as_view(),         name="verify-business-tin"),
