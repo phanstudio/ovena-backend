@@ -322,22 +322,3 @@ class UpdateCustomerSerializer(serializers.Serializer):
             instance.save(update_fields=list(profile_updates.keys()))
 
         return instance
-
-
-# Oath
-# class GoogleAuthSerializer(serializers.Serializer):
-#     id_token = serializers.CharField()
-
-#     def validate(self, data):
-#         try:
-#             client_id = settings.OAUTH_PROVIDERS.get("google").get("CLIENT_ID")
-#             info = id_token.verify_oauth2_token(
-#                 data["id_token"], requests.Request(), client_id
-#             )
-#         except Exception as e:
-#             raise serializers.ValidationError(f"Invalid Google token: {e}")
-
-#         data["email"] = info["email"]
-#         data["sub"] = info["sub"]
-#         data["info"] = info
-#         return data
