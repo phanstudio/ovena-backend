@@ -28,7 +28,8 @@ from support_center.serializers import (
     TicketMessageCreateSerializer,
     TicketMessageSerializer,
     AppAdminTicketCreateSerializer,
-    AppAdminTicketListSerializer
+    AppAdminTicketListSerializer,
+    SupportTicketAssignSerializer
 )
 from support_center.services import (
     get_active_faq_queryset, create_support_ticket, 
@@ -42,6 +43,7 @@ from django.utils import timezone
 from admin_api.models import AppAdmin
 from support_center.task import auto_assign_ticket
 from common.customer.view import BaseCustomerAPIView
+from django.db import transaction
 
 class SupportPagination(LimitOffsetPagination):
     default_limit = 20
@@ -441,7 +443,43 @@ class AppAdminSupportTicketViewSet(
             status=status.HTTP_200_OK
         )
 
-    ## override_assign
+class AppAdminSupportAssignView(BaseAppAdminSupportAPIView):
+
+    serializer_class = SupportTicketAssignSerializer
+    detail_serializer = BusinessTicketDetailSerializer
+
+    def get_queryset(self):
+        return (
+            SupportTicket.objects
+            .all()
+            .order_by("-created_at")
+        )
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+        ticket = self.get_object()
+
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        vd = serializer.validated_data
+
+        user = vd["user"]
+
+        update_fields = ["assigned_to"]
+        if ticket.status in [SupportTicket.STATUS_OPEN]:
+            ticket.status = SupportTicket.STATUS_IN_PROGRESS
+            update_fields += ["status"]
+        
+        ticket.assigned_to = user
+        ticket.save(update_fields=update_fields)
+
+        return Response(
+            {
+                "detail": "Ticket successfully assigned",
+                "data": self.detail_serializer(ticket).data
+            },
+            status=status.HTTP_200_OK
+        )
 
 class CustomerSupportTicketViewSet(
     BaseCustomerAPIView,

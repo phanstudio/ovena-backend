@@ -208,3 +208,9 @@ class AppAdminTicketListSerializer(TicketListSerializer):
             "assigned_to",
             "assigned_identifier",
         ]
+
+class SupportTicketAssignSerializer(serializers.Serializer):
+    user_id = serializers.PrimaryKeyRelatedField(
+        queryset=User.objects.filter(app_admin__isnull=False),
+        source="user"
+    )
