@@ -306,6 +306,47 @@ class DriversLicenseVerificationView(BaseDriverAPIView):
         return resp
 
 
+# class DriverManualReviewStatusView(BaseDriverAPIView):
+#     """
+#     GET /api/verify/business/manual-review/status/
+#     """
+
+#     REVIEW_DAYS = 4
+
+#     def get(self, request):
+#         driver = self.get_driver(request)
+
+#         onboard_status, _ = BusinessOnboardStatus.objects.get_or_create(
+#             admin=business_admin
+#         )
+
+#         verified_items = {
+#             verification.verification_type: verification.status
+#             for verification in business.verifications.all()
+#         }
+
+#         return Response({
+#             "success": True,
+#             "data": {
+#                 "is_onboarding_complete": onboard_status.is_onboarding_complete,
+#                 "needs_manual_review": onboard_status.needs_manual_review,
+#                 "checked": onboard_status.checked,
+#                 "review_days": self.REVIEW_DAYS
+#                     if onboard_status.needs_manual_review
+#                     else None,
+#                 "verifications": verified_items,
+#                 "can_retry": (
+#                     onboard_status.checked
+#                     and not onboard_status.needs_manual_review
+#                     and not onboard_status.is_onboarding_complete
+#                 ),
+
+#                 "approved": business.onboarding_complete
+#             }
+#         })
+
+
+
 # ──────────────────────────────────────────────
 # BUSINESS VIEWS
 # ──────────────────────────────────────────────

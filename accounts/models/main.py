@@ -137,7 +137,8 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     is_active = models.BooleanField(default=True)
     is_staff = models.BooleanField(default=False)
-    is_approved = models.BooleanField(default=True) # change back to false
+    # for just drivers for now might change it
+    is_approved = models.BooleanField(default=False) # change back to false
 
     objects = UserManager()
 
