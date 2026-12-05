@@ -119,7 +119,7 @@ SIMPLE_JWT = {
     "BLACKLIST_AFTER_ROTATION": True,
 }
 
-CUSTOM_TOKEN_LIFETIME = 30*DAY # 30 days like the refreshtoken
+CUSTOM_TOKEN_LIFETIME = 14*DAY # 14 days (2 weeks) like the refreshtoken
 
 CORS_ALLOW_ALL_ORIGINS = True
 CORS_ALLOW_CREDENTIALS = True
