@@ -25,9 +25,7 @@ django-cors-headers
 django_redis
 requests
 djangorestframework_simplejwt
-django-cloudinary-storage 
 pillow
-cloudinary
 pytest
 pytest-django
 pyjwt

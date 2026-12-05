@@ -26,6 +26,10 @@ from menu.views import BatchGenerateUploadURLView, RegisterMenusPhase3View  # no
 from business_api.views import BaseBuisAdminAPIView
 from common.phone.utils import get_phone_number
 from image.views import ImageMixin
+from image.models import ImageAsset
+from image.services import S3StorageService
+from image.sync import register_asset_for_field, remove_assets_for_keys_or_urls
+from image.utils import validate_uploaded_document
 from authflow.services.jwt import issue_jwt_for_user_with_plan
 from accounts.services.profiles import (
     PROFILE_BUSINESS_ADMIN,
@@ -88,6 +92,14 @@ class RegisterBAdmin(GenericAPIView):
                     defaults={"email": vd["email"]},
                 )
                 if not is_new:
+                    admin = getattr(user, "business_admin", None)
+                    if admin:
+                        b_status = BusinessOnboardStatus.objects.filter(admin=admin).first()
+                        if b_status and b_status.is_onboarding_complete:
+                            return Response(
+                                {"error": "Business registration already completed. Please log in to your account."},
+                                status=status.HTTP_403_FORBIDDEN,
+                            )
                     user.email = vd["email"]
                     user.save(update_fields=["email"])
 
@@ -167,11 +179,12 @@ class RestaurantPhase1RegisterView(BaseBuisAdminAPIView, ImageMixin):
         try:
             with transaction.atomic():
                 business_image = files.get("business_image")
-                business_logo = files.get("business_image")
+                business_logo = files.get("business_logo")
+                dims = {}
                 if business_image:
-                    self.validate_image(business_image)
+                    dims["business_image"] = self.validate_image(business_image)
                 if business_logo:
-                    self.validate_image(business_logo)
+                    dims["business_logo"] = self.validate_image(business_logo)
 
                 business_fields = dict(
                     business_name=vd["business_name"],
@@ -186,11 +199,21 @@ class RestaurantPhase1RegisterView(BaseBuisAdminAPIView, ImageMixin):
                 if business_logo:
                     business_fields["business_logo"] = business_logo
 
+                old_keys = []
                 if business_admin.business_id:
-                    # Correcting an in-progress registration - update the
-                    # existing Business instead of creating a duplicate/
-                    # orphan row and re-pointing business_admin at it.
                     business = business_admin.business
+                    for img_field, new_file in (
+                        ("business_image", business_image),
+                        ("business_logo", business_logo),
+                    ):
+                        if new_file is not None:
+                            old_val = getattr(business, img_field, None)
+                            if old_val and getattr(old_val, "name", None):
+                                old_keys.append(
+                                    S3StorageService.build_full_key(
+                                        old_val.name, ImageAsset.STORAGE_PUBLIC
+                                    )
+                                )
                     for field, value in business_fields.items():
                         setattr(business, field, value)
                     business.save()
@@ -200,6 +223,35 @@ class RestaurantPhase1RegisterView(BaseBuisAdminAPIView, ImageMixin):
                     BusinessCerd.objects.create(business=business)
                     BusinessAdmin.objects.filter(id=business_admin.id).update(business=business)
                     is_new = True
+
+                if old_keys:
+                    remove_assets_for_keys_or_urls(old_keys, storage_alias=ImageAsset.STORAGE_PUBLIC)
+                    S3StorageService.schedule_delete_keys(old_keys, storage_alias=ImageAsset.STORAGE_PUBLIC)
+
+                for img_field, file_obj in (
+                    ("business_image", business_image),
+                    ("business_logo", business_logo),
+                ):
+                    if file_obj is not None:
+                        w, h = dims[img_field]
+                        purpose = (
+                            ImageAsset.PURPOSE_BUSINESS_IMAGE
+                            if img_field == "business_image"
+                            else ImageAsset.PURPOSE_BUSINESS_LOGO
+                        )
+                        register_asset_for_field(
+                            business,
+                            img_field,
+                            purpose=purpose,
+                            storage_alias=ImageAsset.STORAGE_PUBLIC,
+                            uploaded_by=user,
+                            business=business,
+                            content_type=getattr(file_obj, "content_type", "") or "",
+                            file_size=getattr(file_obj, "size", 0) or 0,
+                            width=w,
+                            height=h,
+                            original_filename=getattr(file_obj, "name", "") or "",
+                        )
 
                 # NOTE: password is still required by the serializer on every
                 # call, so correcting e.g. just the address also means
@@ -270,6 +322,14 @@ class RestaurantPhase2OnboardingView(GenericAPIView):
         serializer.is_valid(raise_exception=True)
         vd = serializer.validated_data
 
+        doc_file = request.FILES.get("business_documents")
+        doc_dims = (None, None)
+        if doc_file is not None:
+            try:
+                doc_dims = validate_uploaded_document(doc_file)
+            except ValueError as exc:
+                return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
         # ── Verification calls happen outside the DB transaction (no point
         #    holding locks/a long transaction open across external HTTP calls) ──
         tin = vd.get("tax_identification_number", "")
@@ -297,8 +357,13 @@ class RestaurantPhase2OnboardingView(GenericAPIView):
             restaurant_cerds.business_type = vd.get("business_type", restaurant.business_type)
             restaurant_cerds.doc_type = vd.get("doctype", "cac")
 
-            if "business_documents" in request.FILES:
-                restaurant_cerds.business_doc = request.FILES["business_documents"]
+            old_doc_key = ""
+            if doc_file is not None:
+                if restaurant_cerds.business_doc and getattr(restaurant_cerds.business_doc, "name", None):
+                    old_doc_key = S3StorageService.build_full_key(
+                        restaurant_cerds.business_doc.name, ImageAsset.STORAGE_PRIVATE
+                    )
+                restaurant_cerds.business_doc = doc_file
 
             for verification_type, result, payload in (
                 (BusinessVerification.TYPE_TIN, tin_result, {"tin": tin}),
@@ -323,9 +388,36 @@ class RestaurantPhase2OnboardingView(GenericAPIView):
             restaurant.onboarding_complete = not needs_manual_review# remove
             restaurant_cerds.save()
             restaurant.save()
+
+            if doc_file is not None:
+                new_doc_key = (
+                    S3StorageService.build_full_key(
+                        restaurant_cerds.business_doc.name, ImageAsset.STORAGE_PRIVATE
+                    )
+                    if (restaurant_cerds.business_doc and getattr(restaurant_cerds.business_doc, "name", None))
+                    else ""
+                )
+                if old_doc_key and old_doc_key != new_doc_key:
+                    remove_assets_for_keys_or_urls([old_doc_key], storage_alias=ImageAsset.STORAGE_PRIVATE)
+                    S3StorageService.schedule_delete_keys([old_doc_key], storage_alias=ImageAsset.STORAGE_PRIVATE)
+                w, h = doc_dims
+                register_asset_for_field(
+                    restaurant_cerds,
+                    "business_doc",
+                    purpose=ImageAsset.PURPOSE_BUSINESS_DOC,
+                    storage_alias=ImageAsset.STORAGE_PRIVATE,
+                    uploaded_by=user,
+                    business=restaurant,
+                    content_type=getattr(doc_file, "content_type", "") or "",
+                    file_size=getattr(doc_file, "size", 0) or 0,
+                    width=w,
+                    height=h,
+                    original_filename=getattr(doc_file, "name", "") or "",
+                )
             BusinessOnboardStatus.objects.filter(admin=admin).update(
                 onboarding_step=2,
                 needs_manual_review=needs_manual_review,
+                checked=False,
             )
 
             # Payment info

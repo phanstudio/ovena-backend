@@ -2,6 +2,8 @@ from driver_api.models import SupportFAQItem
 from support_center.models import SupportTicket, SupportTicketMessage, SupportTicketAttachment
 from accounts.models import User
 from enum import Enum
+from image.models import ImageAsset
+from image.sync import register_asset_for_field
 
 
 class RoleError(ValueError):
@@ -78,6 +80,16 @@ def create_ticket_attachments(
             uploaded_by=uploaded_by,
         )
         attachment.save()
+        register_asset_for_field(
+            attachment,
+            "file",
+            purpose=ImageAsset.PURPOSE_SUPPORT_ATTACHMENT,
+            storage_alias=ImageAsset.STORAGE_PUBLIC,
+            uploaded_by=uploaded_by,
+            content_type=getattr(f, "content_type", "") or "",
+            file_size=getattr(f, "size", 0) or 0,
+            original_filename=getattr(f, "name", "") or "",
+        )
         attachments.append(attachment)
     return attachments
 

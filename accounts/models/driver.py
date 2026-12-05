@@ -1,8 +1,9 @@
 from django.db import models
 from django.conf import settings
+from django.utils import timezone
+from authflow.storage_backends import PrivateStorage
 from .profile import DriverProfile
 from payments.models import AbstractPayoutAccount
-
 
 
 # for verification, every driver must have cred
@@ -11,6 +12,15 @@ class DriverCred(models.Model): # does the referral system work with drivers
 
     nin_last4 = models.CharField(max_length=4, blank=True)
     bvn_last4 = models.CharField(max_length=4, blank=True)
+    drivers_license = models.CharField(max_length=50, blank=True)
+    drivers_license_expiry = models.DateField(null=True, blank=True)
+
+    @property
+    def is_drivers_license_expired(self) -> bool | None:
+        if self.drivers_license_expiry is None:
+            return None
+        return self.drivers_license_expiry < timezone.localdate()
+    
 
     # next of kin
     next_of_kin_name = models.CharField(max_length=160, blank=True)
@@ -101,7 +111,12 @@ class DriverDocument(models.Model): # we can use
 
     driver = models.ForeignKey("accounts.DriverProfile", on_delete=models.CASCADE, related_name="documents")
     doc_type = models.CharField(max_length=40, choices=DOC_TYPES)
-    file = models.ImageField(upload_to="drivers/docs/%Y/%m/")  # ImageField if you want
+    file = models.ImageField(
+        upload_to="drivers/docs/%Y/%m/",
+        storage=PrivateStorage(),
+        null=True,
+        blank=True,
+    )
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_PENDING)
     reviewer_note = models.TextField(blank=True)
 
@@ -120,11 +135,13 @@ class DriverVerification(models.Model):
     TYPE_BVN = "bvn"
     TYPE_FACE_MATCH = "face_match"        # new
     TYPE_BANK_ACCOUNT = "bank_account"    # new
+    TYPE_DRIVERS_LICENSE = "drivers_license"
     TYPE_CHOICES = [
         (TYPE_NIN, "NIN"),
         (TYPE_BVN, "BVN"),
         (TYPE_FACE_MATCH, "Face Match"),      # new
         (TYPE_BANK_ACCOUNT, "Bank Account"),  # new
+        (TYPE_DRIVERS_LICENSE, "Drivers License"),  # new
     ]
 
 

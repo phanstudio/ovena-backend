@@ -1,144 +1,118 @@
+from drf_spectacular.utils import extend_schema
 from rest_framework.generics import GenericAPIView
+from rest_framework.parsers import FormParser, MultiPartParser
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from menu.serializers import InS, OpS
-from authflow.permissions import IsBusinessAdmin
+from ulid import ULID  # type: ignore
+
 from authflow.authentication import CustomBAdminAuth
-# from storages.backends.s3boto3 import S3Boto3Storage # type: ignore
-from ulid import ULID # type: ignore
-from drf_spectacular.utils import extend_schema # type: ignore
-from rest_framework.permissions import AllowAny
-from django.core.files.storage import storages
-from rest_framework.parsers import MultiPartParser, FormParser
-# from PIL import Image
+from authflow.permissions import IsBusinessAdmin
+from menu.serializers import InS, OpS
+
+from .models import ImageAsset
+from .services import S3StorageService
+from .utils import ALLOWED_IMAGE_TYPES, validate_uploaded_image
 
 
-# The images
-# Logo images
-# Display image
-# CAC certification image
-
-#:attention
-# we need a delete image endpoint and one for update a universal service
-
-# might be a little harder than i thought
-@extend_schema(
-    responses=OpS.BatchGenerateUploadURLResponseSerializer
-)
-class BatchGenerateUploadURLBaseView(GenericAPIView): # add a check to make sure you are currenty on the 3 phase
-    permission_classes = [AllowAny]
+@extend_schema(responses=OpS.BatchGenerateUploadURLResponseSerializer)
+class BatchGenerateUploadURLBaseView(GenericAPIView):
+    permission_classes = [IsAuthenticated]
     serializer_class = InS.BatchGenerateUploadURLRequestSerializer
 
-    ALLOWED_TYPES = {
-        "image/jpeg": "jpg",
-        "image/png": "png",
-        "image/webp": "webp",
-    }
+    ALLOWED_TYPES = ALLOWED_IMAGE_TYPES
     MAX_SIZE_BYTES = 5 * 1024 * 1024
     MAX_BATCH = 150
+    PURPOSE = ImageAsset.PURPOSE_GENERAL
 
     def get_files(self, data):
         serializer = self.get_serializer(data=data)
         serializer.is_valid(raise_exception=True)
         return serializer.validated_data["files"]
-    
+
     def get_serializer_context(self):
         context = super().get_serializer_context()
         context.update({
-            "max_batch": self.MAX_BATCH, 
-            "max_size_bytes": self.MAX_SIZE_BYTES
+            "max_batch": self.MAX_BATCH,
+            "max_size_bytes": self.MAX_SIZE_BYTES,
         })
         return context
 
     def build_key(self, file_data, ext):
         return f"upload/{ULID()}.{ext}"
-    
+
     def set_defaults(self, request):
-        ...
+        self.business = None
+
+    def get_purpose(self, file_data):
+        return self.PURPOSE
 
     def post(self, request):
         files = self.get_files(request.data)
-
         self.set_defaults(request)
-        # Use django-storages backend instead of raw boto3
-        storage = storages["default"]
-        s3_client = storage.connection.meta.client
 
         results = []
+        assets_to_create = []
         for f in files:
             ext = self.ALLOWED_TYPES[f["content_type"]]
-            key = self.build_key(f, ext)
-
-            upload_url = s3_client.generate_presigned_url(
-                "put_object",
-                Params={
-                    "Bucket": storage.bucket_name,
-                    "Key": key,
-                    "ContentType": f["content_type"],
-                    "ContentLength": int(f["file_size"]),
-                },
-                ExpiresIn=900,
+            relative_key = self.build_key(f, ext)
+            presigned = S3StorageService.generate_presigned_put_url(
+                relative_key,
+                content_type=f["content_type"],
+                file_size=int(f["file_size"]),
+                storage_alias=ImageAsset.STORAGE_PUBLIC,
+                expires_in=900,
             )
+            asset = ImageAsset(
+                storage_alias=ImageAsset.STORAGE_PUBLIC,
+                key=presigned["key"],
+                url=presigned["public_url"],
+                purpose=self.get_purpose(f),
+                status=ImageAsset.STATUS_PENDING,
+                content_type=f["content_type"],
+                file_size=int(f["file_size"]),
+                uploaded_by=request.user if request.user.is_authenticated else None,
+                business=getattr(self, "business", None),
+            )
+            assets_to_create.append(asset)
             results.append({
                 "ref_id": f.get("ref_id"),
-                "upload_url": upload_url,
-                # uses your configured custom_domain automatically
-                "public_url": f"https://{storage.custom_domain}/{key}",#storage.url(key),
-                # CLOUD_PUBLIC_CUSTOM_DOMAIN
-                
-                # "public_url": f"https://{storage.custom_domain}/{key}",
+                "asset_id": str(asset.id),
+                "key": presigned["key"],
+                "upload_url": presigned["upload_url"],
+                "public_url": presigned["public_url"],
             })
+
+        if assets_to_create:
+            ImageAsset.objects.bulk_create(assets_to_create)
 
         return Response({"urls": results})
 
 
-class BatchGenerateBuisnessURLView(BatchGenerateUploadURLBaseView): # add a check to make sure you are currenty on the 3 phase
+class BatchGenerateBusinessURLView(BatchGenerateUploadURLBaseView):
     authentication_classes = [CustomBAdminAuth]
     permission_classes = [IsBusinessAdmin]
+    PURPOSE = ImageAsset.PURPOSE_MENU_ITEM
 
     def set_defaults(self, request):
-        self.business_id = request.user.business_admin.business_id
-        return super().set_defaults(request)
+        self.business = request.user.business_admin.business
+        self.business_id = self.business.id if self.business else None
 
     def build_key(self, file_data, ext):
-        return (
-            f"businesses/"
-            f"{self.business_id}/"
-            f"menu/"
-            f"{ULID()}.{ext}"
-        )
+        return f"businesses/{self.business_id}/menu/{ULID()}.{ext}"
 
 
-class ImageMixin():
+# Backwards-compatible alias for existing typo in accounts/urls.py
+BatchGenerateBuisnessURLView = BatchGenerateBusinessURLView
+
+
+class ImageMixin:
     parser_classes = [MultiPartParser, FormParser]
     MAX_IMAGE_SIZE = 5 * 1024 * 1024  # 5MB
-
-    ALLOWED_TYPES = {
-        "image/jpeg",
-        "image/png",
-        "image/webp",
-    }
+    ALLOWED_TYPES = set(ALLOWED_IMAGE_TYPES.keys())
 
     def validate_image(self, file):
-        # Check content type
-        if file.content_type not in self.ALLOWED_TYPES:
-            raise ValueError(
-                "Only JPEG, PNG, and WEBP images are allowed."
-            )
-
-        # Check file size
-        if file.size > self.MAX_IMAGE_SIZE:
-            raise ValueError(
-                "Image size cannot exceed 5MB."
-            )
-
-        # # Verify actual image
-        # try:
-        #     img = Image.open(file)
-        #     img.verify()
-        # except Exception:
-        #     raise ValueError(
-        #         "Invalid or corrupted image."
-        #     )
-
-        # # Reset file pointer after verify()
-        # file.seek(0)
+        return validate_uploaded_image(
+            file,
+            max_size_bytes=self.MAX_IMAGE_SIZE,
+            allowed_types=self.ALLOWED_TYPES,
+        )

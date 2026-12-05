@@ -31,7 +31,7 @@ COMPLIANCE_QUESTIONS = [
 class OnboardingPhase1InputSerializer(serializers.Serializer):
     first_name = serializers.CharField(max_length=80)
     last_name = serializers.CharField(max_length=80)
-    phone_number = PhoneNumberField()
+    phone_number = PhoneNumberField(required=True, allow_null=False, allow_blank=False)
     password = serializers.CharField()
     email = serializers.EmailField()
     gender = serializers.ChoiceField(choices=["male", "female", "other", "na"])
@@ -45,6 +45,8 @@ class OnboardingPhase1InputSerializer(serializers.Serializer):
     referre_code = serializers.CharField(required=False, allow_blank=True, max_length=20)
 
     def validate_phone_number(self, value):
+        if not value:
+            raise serializers.ValidationError("Phone number is required.")
         qs = User.objects.filter(phone_number=value)
         if self.context.get("driver_user_id"):
             qs = qs.exclude(pk=self.context["driver_user_id"])
@@ -81,7 +83,8 @@ class OnboardingPhase1OutputSerializer(serializers.Serializer):
 # ─── Phase 2 ──────────────────────────────────────────────────────────────────
 
 class OnboardingPhase2InputSerializer(serializers.Serializer):
-    drivers_license = serializers.ImageField()
+    drivers_license = serializers.CharField(max_length=50)
+    verified_selfie = serializers.ImageField()
     nin = serializers.CharField(min_length=11, max_length=11)
     bvn = serializers.CharField(min_length=11, max_length=11)
     vehicle_type = serializers.CharField(max_length=50)
@@ -91,6 +94,12 @@ class OnboardingPhase2InputSerializer(serializers.Serializer):
     guarantor1_phone = serializers.CharField(max_length=18)
     guarantor2_name = serializers.CharField(max_length=160)
     guarantor2_phone = serializers.CharField(max_length=18)
+
+    def validate_drivers_license(self, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise serializers.ValidationError("Driver's license number cannot be blank.")
+        return cleaned
 
     def validate_nin(self, value):
         if not value.isdigit():
@@ -106,11 +115,15 @@ class OnboardingPhase2InputSerializer(serializers.Serializer):
 class OnboardingPhase2OutputSerializer(serializers.Serializer):
     phase = serializers.IntegerField(default=2)
     status = serializers.CharField()
-    drivers_license_url = serializers.CharField()
+    drivers_license_no = serializers.CharField(required=False, allow_blank=True)
+    drivers_license_verification_status = serializers.CharField(required=False, allow_blank=True)
+    drivers_license_expiry = serializers.DateField(required=False, allow_null=True)
+    selfie_url = serializers.CharField(required=False, allow_blank=True)
     nin_last4 = serializers.CharField()
     bvn_last4 = serializers.CharField()
     nin_verification_status = serializers.CharField()
     bvn_verification_status = serializers.CharField()
+    face_match_status = serializers.CharField(required=False, allow_blank=True)
     vehicle_type = serializers.CharField()
     vehicle_make = serializers.CharField()
     plate_number = serializers.CharField()
@@ -152,18 +165,6 @@ class OnboardingPhase3InputSerializer(serializers.Serializer):
         return super().to_internal_value(data)
     
     def validate_compliance_answers(self, value):
-        # required = [
-        #     "have_you_worked_as_delivery_rider",
-        #     "familiarity_with_local_routes",
-        #     "have_used_gps_for_deliveries",
-        #     "can_handle_cash_on_delivery",
-        #     "willing_to_follow_traffic_rules",
-        #     "willing_to_wear_helmet_and_gear",
-        #     "punctuality_self_rating",
-        #     "has_health_condition",
-        #     "why_work_with_us",
-        #     "how_soon_can_you_start",
-        # ]
         required= COMPLIANCE_QUESTIONS
         missing = [q for q in required if q not in value]
         if missing:
@@ -205,10 +206,9 @@ class OnboardingPhase3OutputSerializer(serializers.Serializer):
 # ─── Phase 4 ──────────────────────────────────────────────────────────────────
 
 class OnboardingPhase4InputSerializer(serializers.Serializer):
-    bank_name = serializers.CharField(max_length=120)
+    bank_code = serializers.CharField(max_length=120)
     account_number = serializers.CharField(min_length=10, max_length=10)
     account_name = serializers.CharField(max_length=160)
-    verified_selfie = serializers.ImageField()
 
     def validate_account_number(self, value):
         if not value.isdigit():
@@ -223,7 +223,7 @@ class OnboardingPhase4OutputSerializer(serializers.Serializer):
     account_number = serializers.CharField()
     account_name = serializers.CharField()
     bank_verification_status = serializers.CharField()
-    selfie_url = serializers.CharField()
+    needs_manual_review = serializers.BooleanField(default=False)
     onboarding_complete = serializers.BooleanField()
 
 
@@ -235,4 +235,5 @@ class OnboardingStatusOutputSerializer(serializers.Serializer):
     all_phases_complete = serializers.BooleanField()
     submission_status = serializers.CharField()  # draft / submitted / approved / rejected
     reviewer_note = serializers.CharField(allow_blank=True)
+    can_retry = serializers.BooleanField(default=False)
     phase_data = serializers.DictField()

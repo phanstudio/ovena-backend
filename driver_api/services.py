@@ -19,7 +19,7 @@ from payments.payouts.services import execute_realtime, get_balance_summary
 
 def notify_driver(driver: DriverProfile, title: str, body: str, notification_type: str = "generic", payload=None):
     create_notification(
-        user_id=driver.user_id,
+        user=driver.user,
         notification_type=notification_type,
         title=title,
         body=body,
@@ -161,9 +161,10 @@ def performance_metrics(driver: DriverProfile, start, end, granularity="day"):
     cancellation_rate = (cancellation_count / orders.count() * 100) if orders.exists() else 0.0
 
     duration_seconds = []
-    for order in completed.only("assigned_at", "delivered_at"):
-        if order.assigned_at and order.delivered_at:
-            duration_seconds.append((order.delivered_at - order.assigned_at).total_seconds())
+    for order in completed.only("assigned_at", "delivered_at", "delivery_verified_at"):
+        effective_delivered_at = order.delivered_at or order.delivery_verified_at
+        if order.assigned_at and effective_delivered_at:
+            duration_seconds.append((effective_delivered_at - order.assigned_at).total_seconds())
     avg_duration = sum(duration_seconds) / len(duration_seconds) if duration_seconds else 0.0
 
     trunc_fn = TruncWeek if granularity == "week" else TruncDay

@@ -5,7 +5,9 @@ from accounts.views import (
     PasswordResetView, PassWordResetSendView, ChangePasswordView
 )
 import payments.views as pay_views
-from .admin_urls import order_endpoints
+from .extended_urls.orders import order_endpoints
+from .extended_urls.analytics import analytics_endpoints
+from .extended_urls.marketing import marketing_endpoints
 
 token_urls = [
     path("rotate-token/", jwt_views.RotateTokenView.as_view(), name="rotate-token"),
@@ -20,16 +22,37 @@ urlpatterns = [
 
     # dashboard + stats
     path("dashboard/stats/", views.AdminDashboardStatsView.as_view(), name="admin-dashboard-stats"),
+    path("finance/dashboard/", views.AdminFinanceDashboardView.as_view(), name="admin-finance-dashboard"),
 
     # user management
     path("users/", views.AdminUserListView.as_view(), name="admin-users"),
     path("users/<int:user_id>/", views.AdminUserDetailView.as_view(), name="admin-user-detail"),
+    path("users/<int:user_id>/status/", views.AdminUserStatusView.as_view(), name="admin-user-status"),
+    path("users/<int:user_id>/reset-password/", views.AdminUserPasswordResetView.as_view(), name="admin-user-reset-password"),
+    path("users/<int:user_id>/credit-wallet/", views.AdminCustomerWalletCreditView.as_view(), name="admin-user-credit-wallet"),
 
     # employee management
     path("employees/drivers/", views.AdminDriverListView.as_view(), name="admin-drivers"),
+    path("employees/drivers/<int:driver_id>/", views.AdminDriverDetailView.as_view(), name="admin-driver-detail"),
+    path("employees/drivers/<int:driver_id>/contact/", views.AdminDriverContactView.as_view(), name="admin-driver-contact"),
     path("employees/drivers/<int:driver_id>/onboarding/review/", views.AdminDriverOnboardingReviewView.as_view(), name="admin-driver-onboarding-review"),
+    path("employees/drivers/<int:driver_id>/approve/", views.ApproveDriverView.as_view(), name="admin-driver-approve"),
+    path("employees/drivers/<int:driver_id>/status/", views.AdminDriverStatusView.as_view(), name="admin-driver-status"),
+    path("employees/drivers/<int:driver_id>/documents/", views.AdminDriverDocumentListView.as_view(), name="admin-driver-documents"),
+    path("employees/drivers/<int:driver_id>/documents/<int:document_id>/", views.AdminDriverDocumentDetailView.as_view(), name="admin-driver-document-detail"),
+    path("employees/drivers/<int:driver_id>/documents/<int:document_id>/review/", views.AdminDriverDocumentReviewView.as_view(), name="admin-driver-document-review"),
     path("employees/businesses/", views.AdminBusinessListView.as_view(), name="admin-businesses"),
     path("employees/businesses/<int:business_id>/", views.AdminBusinessUpdateView.as_view(), name="admin-business-update"),
+    path("employees/businesses/<int:business_id>/status/", views.AdminBusinessStatusView.as_view(), name="admin-business-status"),
+    path("employees/businesses/<int:business_id>/commission/", views.AdminBusinessCommissionView.as_view(), name="admin-business-commission"),
+    path("employees/businesses/<int:business_id>/images/", views.AdminBusinessImagesManageView.as_view(), name="admin-business-images"),
+
+    # image management
+    path("images/", views.AdminImageListCreateView.as_view(), name="admin-images"),
+    path("images/stats/", views.AdminImageStatsView.as_view(), name="admin-images-stats"),
+    path("images/bulk-delete/", views.AdminImageBulkDeleteView.as_view(), name="admin-images-bulk-delete"),
+    path("images/cleanup-orphans/", views.AdminImageCleanupOrphansView.as_view(), name="admin-images-cleanup-orphans"),
+    path("images/<uuid:asset_id>/", views.AdminImageDetailView.as_view(), name="admin-image-detail"),
 
     # withdrawals system
     path("withdrawals/", views.AdminWithdrawalListView.as_view(), name="admin-withdrawals"),
@@ -44,6 +67,9 @@ urlpatterns = [
     path("notifications/", views.AdminNotificationListView.as_view(), name="admin-notifications"),
     path("notifications/send/", views.AdminSendNotificationView.as_view(), name="admin-notifications-send"),
 
+    # system settings
+    path("settings/", views.AdminSystemSettingsView.as_view(), name="admin-system-settings"),
+
     # banks
     path("banks/sync/", pay_views.SyncBanks.as_view(), name="list-banks"),
 
@@ -56,4 +82,8 @@ urlpatterns = [
     path("referrals/", include("referrals.admin_urls")),
     path("", include("payments.subscriptions.urls.admin")),
     path("", include(order_endpoints)),
+    path("", include(analytics_endpoints)),
+    path("", include(marketing_endpoints)),
+    path("points/", include("points.external_urls.admin")),
+    path("", include("notifications.urls.admin")),
 ]

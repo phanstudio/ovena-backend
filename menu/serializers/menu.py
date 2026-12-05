@@ -121,6 +121,7 @@ class MenuItemSimpleSerializer(serializers.ModelSerializer):
     price = serializers.DecimalField(
         source='effective_price', max_digits=10, decimal_places=2, read_only=True
     )
+    image = serializers.URLField(source='effective_image', read_only=True)
 
     class Meta:
         model = MenuItem
@@ -251,6 +252,26 @@ class BusinessListSerializer(BaseWithNearestSerializer):
             "business_logo", "avg_rating", "rating_count",
             "nearest_branch", "business_image"
         ]
+
+
+class SearchMatchItemSerializer(serializers.Serializer):
+    """
+    A single matched menu item or addon entry inside a business search result.
+    """
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+    type = serializers.ChoiceField(choices=["menu_item", "addon"])
+
+
+class BusinessSearchResultSerializer(serializers.Serializer):
+    """
+    Output serializer for one paginated entry in BusinessSearchView.
+    Expects `context["branches_by_id"]` for nested BusinessListSerializer.
+    """
+    business = BusinessListSerializer(read_only=True)
+    match_type = serializers.ChoiceField(choices=["menu_item", "addon", "business"])
+    matches = SearchMatchItemSerializer(many=True, read_only=True)
+    total_matches = serializers.IntegerField()
 
 
 class BusinessBannerSerializer(serializers.ModelSerializer):

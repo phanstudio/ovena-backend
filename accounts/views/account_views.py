@@ -57,7 +57,7 @@ class UserProfileView(APIView):
                     {"detail": "Customer profile not found."},
                     status=status.HTTP_404_NOT_FOUND,
                 )
-            serializer = CustomerProfileSerializer(profile, user_context)
+            serializer = CustomerProfileSerializer(profile, context=user_context)
         elif requested_type == "driver":
             profile = getattr(user, "driver_profile", None)
             if not profile:
@@ -666,9 +666,9 @@ class ChangePasswordView(GenericAPIView):
         vd = serializer.validated_data
 
         user: User = request.user
-        if user.check_password(vd["password"]):
+        if not user.check_password(vd["password"]):
             return Response(
-                {"error": "Invalid password"}, status=status.HTTP_401_UNAUTHORIZED
+                {"error": "Current password is incorrect"}, status=status.HTTP_400_BAD_REQUEST
             )
 
         user.set_password(vd["new_password"])

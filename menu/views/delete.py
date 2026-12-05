@@ -1,7 +1,7 @@
 from rest_framework.generics import GenericAPIView
 from rest_framework.response import Response
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, Count
 from accounts.models import BusinessAdmin
 from django.shortcuts import get_object_or_404
 from menu.models import (
@@ -12,8 +12,12 @@ from authflow.permissions import IsBusinessAdmin
 from authflow.authentication import CustomBAdminAuth
 from drf_spectacular.utils import extend_schema
 import menu.serializers.input_ser.delete as delete_selerizers
-from django.db.models import Count
-from image.services import BulkS3StorageService
+from image.services import S3StorageService
+from image.sync import (
+    find_still_referenced_urls,
+    remove_assets_for_keys_or_urls,
+    suppress_image_signals,
+)
 
 
 def get_user_business(buisness_admin: BusinessAdmin):
@@ -22,7 +26,14 @@ def get_user_business(buisness_admin: BusinessAdmin):
     return buisness_admin.business
 
 
-def _cleanup_orphaned_base_items(business, base_item_ids: list):
+def _business_image_prefixes(business) -> list[str]:
+    return [
+        f"media/businesses/{business.id}/",
+        f"businesses/{business.id}/",
+    ]
+
+
+def _cleanup_orphaned_base_items(business, base_item_ids: list, *, collected_urls: set | None = None):
     """
     For each base_item_id in the list, check if it is still referenced by
     any MenuItem or MenuItemAddon within this business. If not, delete its
@@ -33,39 +44,45 @@ def _cleanup_orphaned_base_items(business, base_item_ids: list):
     if not base_item_ids:
         return []
 
-    # 1. Find all base_item_ids in the input list that ARE still being used
     referenced_in_menu = set(
         MenuItem.objects.filter(
-            base_item_id__in=base_item_ids, 
-            category__menu__business=business
+            base_item_id__in=base_item_ids,
+            category__menu__business=business,
         ).values_list("base_item_id", flat=True)
     )
 
     referenced_in_addons = set(
         MenuItemAddon.objects.filter(
             base_item_id__in=base_item_ids,
-            groups__item__category__menu__business=business
+            groups__item__category__menu__business=business,
         ).values_list("base_item_id", flat=True)
     )
 
-    # Combine them to get a master set of active IDs
     still_referenced_ids = referenced_in_menu.union(referenced_in_addons)
-
-    # 2. Determine which ones are truly orphaned
     deleted_base_ids = [bid for bid in base_item_ids if bid not in still_referenced_ids]
 
-    # 3. Perform bulk cleanup if there are any orphans
     if deleted_base_ids:
-        # Fetch target BaseItems belonging to this business to clean up S3
         qs = BaseItem.objects.filter(id__in=deleted_base_ids, business=business)
-        
-        # Extract images and trigger batch S3 deletion
-        image_urls = list(qs.exclude(image="").values_list("image", flat=True))
-        if image_urls:
-            BulkS3StorageService.batch_delete_urls(image_urls)
+        image_urls = list(
+            qs.exclude(image__isnull=True)
+            .exclude(image="")
+            .values_list("image", flat=True)
+        )
+        with suppress_image_signals():
+            qs.delete()
 
-        # Delete from DB (ON DELETE CASCADE handles BaseItemAvailability automatically)
-        qs.delete()
+        if image_urls:
+            if collected_urls is not None:
+                collected_urls.update(image_urls)
+            else:
+                still_used = find_still_referenced_urls(image_urls)
+                urls_to_delete = [u for u in image_urls if u not in still_used]
+                if urls_to_delete:
+                    remove_assets_for_keys_or_urls(urls_to_delete)
+                    S3StorageService.schedule_delete_urls(
+                        urls_to_delete,
+                        allowed_prefix=_business_image_prefixes(business),
+                    )
 
     return deleted_base_ids
 
@@ -80,11 +97,6 @@ class BaseBuisAdminAPIView(GenericAPIView):
         except BusinessAdmin.DoesNotExist:
             return get_object_or_404(BusinessAdmin, user=request.user)
 
-# ─────────────────────────────────────────────────────────────────────────────
-# DELETE: Bulk — delete multiple entities in one request
-# POST /menu/bulk-delete/
-# Body: { "menus": [...ids], "categories": [...ids], "items": [...ids], "addons": [...ids] }
-# ─────────────────────────────────────────────────────────────────────────────
 
 class BulkDeleteMenuView(BaseBuisAdminAPIView):
     """
@@ -100,6 +112,10 @@ class BulkDeleteMenuView(BaseBuisAdminAPIView):
             "addons":     ["<addon_id>", ...]
         }
     All fields are optional; omit or pass [] to skip that type.
+    ...
+    Bulk-delete any combination of Menus, MenuCategories, MenuItems, MenuItemAddons,
+    and VariantOptions in a single atomic transaction. After all deletions, orphaned
+    BaseItems and unreferenced S3 images are cleaned up safely on commit.
     """
     serializer_class = delete_selerizers.BulkDeleteRequestSerializer
 
@@ -110,7 +126,7 @@ class BulkDeleteMenuView(BaseBuisAdminAPIView):
             business = get_user_business(buisness_admin)
         except ValueError as e:
             return Response({"detail": str(e)}, status=403)
-        
+
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -121,7 +137,6 @@ class BulkDeleteMenuView(BaseBuisAdminAPIView):
         addon_ids    = data["addons"]
         varity_ids   = data["varity"]
 
-        # ── 1. Build dynamic Q filters for MenuItems ──────────────────────────
         item_filters = Q()
         if menu_ids:
             item_filters |= Q(category__menu__id__in=menu_ids)
@@ -130,7 +145,6 @@ class BulkDeleteMenuView(BaseBuisAdminAPIView):
         if item_ids:
             item_filters |= Q(id__in=item_ids)
 
-        # ── 2. Build dynamic Q filters for MenuItemAddons ─────────────────────
         addon_filters = Q()
         if menu_ids:
             addon_filters |= Q(groups__item__category__menu__id__in=menu_ids)
@@ -141,16 +155,21 @@ class BulkDeleteMenuView(BaseBuisAdminAPIView):
         if addon_ids:
             addon_filters |= Q(id__in=addon_ids)
 
-        # ── 3. Execute 2 targeted queries ─────────────────────────────────────
         affected_base_ids = set()
+        candidate_image_urls = set()
 
         if item_filters:
+            affected_items_qs = MenuItem.objects.filter(
+                item_filters,
+                category__menu__business=business,
+            )
             affected_base_ids.update(
-                MenuItem.objects.filter(
-                    item_filters,
-                    category__menu__business=business,
-                    base_item_id__isnull=False,
-                ).values_list("base_item_id", flat=True)
+                affected_items_qs.filter(base_item_id__isnull=False).values_list("base_item_id", flat=True)
+            )
+            candidate_image_urls.update(
+                affected_items_qs.exclude(image__isnull=True)
+                .exclude(image="")
+                .values_list("image", flat=True)
             )
 
         if addon_filters:
@@ -162,68 +181,69 @@ class BulkDeleteMenuView(BaseBuisAdminAPIView):
                 ).values_list("base_item_id", flat=True)
             )
 
-
-        counts = {"menus": 0, "categories": 0, "items": 0, "addons": 0}
+        counts = {"menus": 0, "categories": 0, "items": 0, "addons": 0, "varity": 0}
 
         with transaction.atomic():
-            # Order matters: delete from top of tree downwards so FK cascades
-            # don't cause double-count surprises. Django cascade handles children,
-            # but we delete parents explicitly to count them.
+            with suppress_image_signals():
+                if menu_ids:
+                    qs = Menu.objects.filter(id__in=menu_ids, business=business)
+                    counts["menus"] = qs.count()
+                    qs.delete()
 
-            if menu_ids:
-                qs = Menu.objects.filter(id__in=menu_ids, business=business)
-                counts["menus"] = qs.count()
-                qs.delete()
+                if category_ids:
+                    qs = MenuCategory.objects.filter(id__in=category_ids, menu__business=business)
+                    counts["categories"] = qs.count()
+                    qs.delete()
 
-            if category_ids:
-                qs = MenuCategory.objects.filter(id__in=category_ids, menu__business=business)
-                counts["categories"] = qs.count()
-                qs.delete()
+                if item_ids:
+                    qs = MenuItem.objects.filter(id__in=item_ids, category__menu__business=business)
+                    counts["items"] = qs.count()
+                    qs.delete()
 
-            if item_ids:
-                qs = MenuItem.objects.filter(id__in=item_ids, category__menu__business=business)
-                counts["items"] = qs.count()
-                BulkS3StorageService.batch_delete_urls(list(qs.values_list("image", flat=True)))
-                qs.delete()
+                if addon_ids:
+                    qs = MenuItemAddon.objects.filter(
+                        id__in=addon_ids,
+                        groups__item__category__menu__business=business,
+                    ).distinct()
+                    counts["addons"] = qs.count()
+                    qs.delete()
 
-            if addon_ids:
-                qs = MenuItemAddon.objects.filter(
-                    id__in=addon_ids,
-                    groups__item__category__menu__business=business,
-                )
-                counts["addons"] = qs.count()
-                qs.delete()
-                # add delete if the addons are empty
+                if varity_ids:
+                    qs = VariantOption.objects.filter(
+                        id__in=varity_ids,
+                        group__item__category__menu__business=business,
+                    )
+                    counts["varity"] = qs.count()
 
-            if varity_ids:
-                qs = VariantOption.objects.filter(
-                    id__in=varity_ids,
-                    group__item__category__menu__business=business
-                )
-
-                counts["varity"] = qs.count()
-
-                # collect affected groups BEFORE delete
-                affected_group_ids = list(
+                    affected_group_ids = list(
+                        VariantGroup.objects.filter(
+                            options__in=qs
+                        ).values_list("id", flat=True).distinct()
+                    )
+                    qs.delete()
                     VariantGroup.objects.filter(
-                        options__in=qs
-                    ).values_list("id", flat=True).distinct()
+                        id__in=affected_group_ids
+                    ).annotate(
+                        variant_count=Count("options")
+                    ).filter(
+                        variant_count=0
+                    ).delete()
+
+                deleted_base_ids = _cleanup_orphaned_base_items(
+                    business,
+                    list(affected_base_ids),
+                    collected_urls=candidate_image_urls,
                 )
 
-                # delete variants
-                qs.delete()
-
-                # delete groups that now have no variants
-                VariantGroup.objects.filter(
-                    id__in=affected_group_ids
-                ).annotate(
-                    variant_count=Count("options")
-                ).filter(
-                    variant_count=0
-                ).delete()
-
-            # ── Cleanup orphaned BaseItems once ───────────────────────────────
-            deleted_base_ids = _cleanup_orphaned_base_items(business, list(affected_base_ids))
+            if candidate_image_urls:
+                still_used = find_still_referenced_urls(candidate_image_urls)
+                urls_to_delete = list(candidate_image_urls - still_used)
+                if urls_to_delete:
+                    remove_assets_for_keys_or_urls(urls_to_delete)
+                    S3StorageService.schedule_delete_urls(
+                        urls_to_delete,
+                        allowed_prefix=_business_image_prefixes(business),
+                    )
 
         return Response({
             "message": "Bulk delete completed.",
@@ -245,6 +265,9 @@ class BulkDeleteMenuImagesView(BaseBuisAdminAPIView):
         }
     All fields are optional; omit or pass [] to skip that type.
     Delete shared image
+    ...
+    Bulk-clear images on MenuItems and addon BaseItems in a single atomic transaction,
+    purging unreferenced S3 assets safely on commit.
     """
     serializer_class = delete_selerizers.BulkDeleteImageRequestSerializer
 
@@ -255,26 +278,19 @@ class BulkDeleteMenuImagesView(BaseBuisAdminAPIView):
             business = get_user_business(buisness_admin)
         except ValueError as e:
             return Response({"detail": str(e)}, status=403)
-        
+
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
-        item_ids     = data["items"]
-        addon_ids    = data["addons"]
+        item_ids  = data["items"]
+        addon_ids = data["addons"]
 
-        # ── 2. Build dynamic Q filters for MenuItemAddons ─────────────────────
-        addon_filters = Q()
-        if addon_ids:
-            addon_filters |= Q(id__in=addon_ids)
-
-        # ── 3. Execute 2 targeted queries ─────────────────────────────────────
         affected_base_ids = set()
-
-        if addon_filters:
+        if addon_ids:
             affected_base_ids.update(
                 MenuItemAddon.objects.filter(
-                    addon_filters,
+                    id__in=addon_ids,
                     groups__item__category__menu__business=business,
                     base_item_id__isnull=False,
                 ).values_list("base_item_id", flat=True)
@@ -284,34 +300,38 @@ class BulkDeleteMenuImagesView(BaseBuisAdminAPIView):
         images_url = set()
 
         with transaction.atomic():
-
             if item_ids:
                 qs = MenuItem.objects.filter(id__in=item_ids, category__menu__business=business)
                 counts["items"] = qs.count()
                 images_url.update(
                     qs.exclude(image__isnull=True)
-                          .exclude(image="")
-                          .values_list("image", flat=True)
+                    .exclude(image="")
+                    .values_list("image", flat=True)
                 )
                 qs.update(image=None)
-                
 
-            if addon_ids:
+            if addon_ids and affected_base_ids:
                 qs = BaseItem.objects.filter(
                     id__in=affected_base_ids,
-                    as_addon__groups__item__category__menu__business=business,
-                )
+                    business=business,
+                ).distinct()
                 counts["addons"] = qs.count()
-                image_urls.update(
+                images_url.update(
                     qs.exclude(image__isnull=True)
-                        .exclude(image="")
-                        .values_list("image", flat=True)
+                    .exclude(image="")
+                    .values_list("image", flat=True)
                 )
                 qs.update(image=None)
 
-            transaction.on_commit(
-                lambda: BulkS3StorageService.batch_delete_urls(list(images_url))
-            )
+            if images_url:
+                still_used = find_still_referenced_urls(images_url)
+                urls_to_delete = list(images_url - still_used)
+                if urls_to_delete:
+                    remove_assets_for_keys_or_urls(urls_to_delete)
+                    S3StorageService.schedule_delete_urls(
+                        urls_to_delete,
+                        allowed_prefix=_business_image_prefixes(business),
+                    )
 
         return Response({
             "message": "Bulk Image delete completed.",

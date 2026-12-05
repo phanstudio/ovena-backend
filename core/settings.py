@@ -79,6 +79,7 @@ LOCAL_APPS = [
     'admin_api',
     'customer_api',
     'points',
+    'image',
 ]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
@@ -111,8 +112,8 @@ REST_FRAMEWORK = {
 }
 
 SIMPLE_JWT = {
-    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=10),
-    "REFRESH_TOKEN_LIFETIME": timedelta(days=14),
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=30),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=30),
     "AUTH_HEADER_TYPES": ("Bearer",),
     "ROTATE_REFRESH_TOKENS": True,
     "BLACKLIST_AFTER_ROTATION": True,
@@ -124,10 +125,10 @@ CORS_ALLOW_ALL_ORIGINS = True
 CORS_ALLOW_CREDENTIALS = True
 
 # CACHES
+REDIS_URL = env("REDIS_URL")
 CACHES = {
     "default": env.cache("CACHE_URL", default="locmemcache://")
 }
-REDIS_URL = env("REDIS_URL")
 FEATURE_CACHE_BACKEND = "redis" # auto# redis# cache
 FEATURE_REDIS_URL = env(
     "FEATURE_REDIS_URL",
@@ -182,11 +183,10 @@ OAUTH_PROVIDERS = {
         
         # # For Apple you must build a client secret (JWT signed with your Apple key)
         # "CLIENT_SECRET": "<GENERATED_APPLE_CLIENT_SECRET_JWT>",
-        # "TOKEN_ENDPOINT": "https://appleid.apple.com/auth/token",
         # "REDIRECT_URI": "com.yourapp:/oauth2redirect/apple",
         "APPLE_ISSUER": "https://appleid.apple.com",
         "APPLE_JWKS_URL": "https://appleid.apple.com/auth/keys",
-        "APPLE_AUDIENCE": env('APPLE_AUDIENCE'),
+        "APPLE_AUDIENCE": env('APPLE_AUDIENCE', default=""),
         "APPLE_JWKS_CACHE_TTL": 60 * 60,
     }
 }
@@ -347,6 +347,11 @@ STORAGES = {
 }
 
 MEDIA_URL = f"https://{PUBLIC_DOMAIN}/media/"
+
+IMAGE_MAX_SIZE_BYTES = env.int("IMAGE_MAX_SIZE_BYTES", default=5 * 1024 * 1024)
+IMAGE_ORPHAN_RETENTION_HOURS = env.int("IMAGE_ORPHAN_RETENTION_HOURS", default=24)
+IMAGE_ENFORCE_DOMAIN_WHITELIST = env.bool("IMAGE_ENFORCE_DOMAIN_WHITELIST", default=not DEBUG)
+SUPPORT_ATTACHMENT_RETENTION_DAYS = env.int("SUPPORT_ATTACHMENT_RETENTION_DAYS", default=180)
 
 
 # Database

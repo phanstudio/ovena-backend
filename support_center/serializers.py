@@ -186,3 +186,31 @@ class AppAdminTicketCreateSerializer(TicketCreateSerializer):
     role = serializers.ChoiceField(
         choices=SupportTicket.OWNER_CHOICES
     )
+
+    class Meta(TicketCreateSerializer.Meta):
+        fields = TicketCreateSerializer.Meta.fields + [
+            "user_id",
+            "role",
+        ]
+
+
+class AppAdminTicketListSerializer(TicketListSerializer):
+    assigned_to = serializers.PrimaryKeyRelatedField(read_only=True)
+    assigned_identifier = serializers.SerializerMethodField()
+
+    def get_assigned_identifier(self, obj):
+        if obj.assigned_to:
+            return obj.assigned_to.email or obj.assigned_to.phone_number
+        return None
+
+    class Meta(TicketListSerializer.Meta):
+        fields = TicketListSerializer.Meta.fields + [
+            "assigned_to",
+            "assigned_identifier",
+        ]
+
+class SupportTicketAssignSerializer(serializers.Serializer):
+    user_id = serializers.PrimaryKeyRelatedField(
+        queryset=User.objects.filter(app_admin__isnull=False),
+        source="user"
+    )

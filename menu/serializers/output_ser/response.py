@@ -5,6 +5,8 @@ class UploadURLItemSerializer(serializers.Serializer):
     One generated URL entry returned to the client.
     """
     ref_id = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    asset_id = serializers.UUIDField(required=False)
+    key = serializers.CharField(required=False)
     upload_url = serializers.URLField()
     public_url = serializers.URLField()
 
