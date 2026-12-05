@@ -84,7 +84,7 @@ class OnboardingPhase1OutputSerializer(serializers.Serializer):
 
 class OnboardingPhase2InputSerializer(serializers.Serializer):
     drivers_license = serializers.CharField(max_length=50)
-    verified_selfie = serializers.ImageField()
+    # verified_selfie = serializers.ImageField()
     nin = serializers.CharField(min_length=11, max_length=11)
     bvn = serializers.CharField(min_length=11, max_length=11)
     vehicle_type = serializers.CharField(max_length=50)
@@ -118,12 +118,12 @@ class OnboardingPhase2OutputSerializer(serializers.Serializer):
     drivers_license_no = serializers.CharField(required=False, allow_blank=True)
     drivers_license_verification_status = serializers.CharField(required=False, allow_blank=True)
     drivers_license_expiry = serializers.DateField(required=False, allow_null=True)
-    selfie_url = serializers.CharField(required=False, allow_blank=True)
+    # selfie_url = serializers.CharField(required=False, allow_blank=True)
     nin_last4 = serializers.CharField()
     bvn_last4 = serializers.CharField()
     nin_verification_status = serializers.CharField()
     bvn_verification_status = serializers.CharField()
-    face_match_status = serializers.CharField(required=False, allow_blank=True)
+    # face_match_status = serializers.CharField(required=False, allow_blank=True)
     vehicle_type = serializers.CharField()
     vehicle_make = serializers.CharField()
     plate_number = serializers.CharField()
@@ -209,6 +209,9 @@ class OnboardingPhase4InputSerializer(serializers.Serializer):
     bank_code = serializers.CharField(max_length=120)
     account_number = serializers.CharField(min_length=10, max_length=10)
     account_name = serializers.CharField(max_length=160)
+    verified_selfie = serializers.ImageField()
+    nin = serializers.CharField(min_length=11, max_length=11)
+    bvn = serializers.CharField(min_length=11, max_length=11)
 
     def validate_account_number(self, value):
         if not value.isdigit():
@@ -225,6 +228,8 @@ class OnboardingPhase4OutputSerializer(serializers.Serializer):
     bank_verification_status = serializers.CharField()
     needs_manual_review = serializers.BooleanField(default=False)
     onboarding_complete = serializers.BooleanField()
+    selfie_url = serializers.CharField(required=False, allow_blank=True)
+    face_match_status = serializers.CharField(required=False, allow_blank=True)
 
 
 # ─── Status / Progress ────────────────────────────────────────────────────────
