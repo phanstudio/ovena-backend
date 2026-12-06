@@ -95,7 +95,7 @@ def set_profile_password(user, profile_type: str | None, raw_password: str) -> b
         return True
 
     profile = get_profile(user, pt)
-    if not profile:
+    if not profile or not hasattr(profile, "set_password"):
         return False
 
     profile.set_password(raw_password)
