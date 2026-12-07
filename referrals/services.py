@@ -77,7 +77,7 @@ def apply_referral_code(
         ip_address=ip_address,
     )
 
-    return ProfileReferral.objects.create(
+    referral = ProfileReferral.objects.create(
         referrer_user=referrer_user,
         referee_user=referee_user,
         referrer_role=referrer_role,
@@ -87,6 +87,16 @@ def apply_referral_code(
         fraud_status=fraud_status,
         fraud_reason=fraud_reason,
     )
+
+    # Customer referrals award signup points immediately when clean;
+    # driver referrals only award points upon first completed delivery
+    # (see convert_referral_for_driver) to prevent unverified Phase 1 farming.
+    if role == ROLE_CUSTOMER:
+        from points.tasks import schedule_referral_success_points
+
+        schedule_referral_success_points(referral)
+
+    return referral
 
 
 def referral_count(user_or_profile) -> int:
@@ -170,8 +180,15 @@ def convert_referral_for_driver(*, user, driver_profile=None) -> bool:
     if referral.converted_at is not None:
         return False
 
+    if referral.fraud_status != FRAUD_STATUS_CLEAN:
+        return False
+
     referral.converted_at = timezone.now()
     referral.save(update_fields=["converted_at"])
+
+    from points.tasks import schedule_referral_success_points
+
+    schedule_referral_success_points(referral)
     return True
 
 

@@ -12,7 +12,20 @@ from django.contrib.contenttypes.fields import GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.db.models import F, Q
 from common.models.ulid import ULIDField
+
+
+class ImmutableLedgerQuerySet(models.QuerySet):
+    def update(self, **kwargs):
+        raise ValidationError("PointsLedgerEntry rows are immutable and cannot be bulk-updated.")
+
+    def delete(self):
+        raise ValidationError("PointsLedgerEntry rows cannot be deleted; write a reversal instead.")
+
+
+class ImmutableLedgerManager(models.Manager.from_queryset(ImmutableLedgerQuerySet)):
+    pass
 
 
 class PointsLedgerEntry(models.Model):
@@ -67,11 +80,14 @@ class PointsLedgerEntry(models.Model):
     notes = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
+    objects = ImmutableLedgerManager()
+
     class Meta:
         db_table = "payments_points_ledger_entry"
         indexes = [
             models.Index(fields=["user", "created_at"]),
             models.Index(fields=["event_type"]),
+            models.Index(fields=["created_at"], name="payments_po_created_idx"),
         ]
 
     def save(self, *args, **kwargs):
@@ -106,10 +122,27 @@ class PointsEventRule(models.Model):
 
     class Meta:
         db_table = "payments_points_event_rule"
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    Q(points_value__isnull=False, min_points__isnull=True, max_points__isnull=True)
+                    | Q(
+                        points_value__isnull=True,
+                        min_points__isnull=False,
+                        max_points__isnull=False,
+                        min_points__lte=F("max_points"),
+                    )
+                ),
+                name="chk_points_event_rule_flat_or_valid_range",
+            ),
+        ]
 
     def clean(self):
         has_flat = self.points_value is not None
+        has_any_range = self.min_points is not None or self.max_points is not None
         has_range = self.min_points is not None and self.max_points is not None
+        if has_flat and has_any_range:
+            raise ValidationError("Set either points_value or min_points/max_points, not both.")
         if not has_flat and not has_range:
             raise ValidationError("Set either points_value, or both min_points and max_points.")
         if has_range and self.min_points > self.max_points:
@@ -149,6 +182,18 @@ class PointsWithdrawalRequest(models.Model):
 
     requested_at = models.DateTimeField(auto_now_add=True)
     resolved_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["user", "status"], name="points_poin_user_id_status_idx"),
+            models.Index(fields=["status"], name="points_poin_status_idx"),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(points_requested__gt=0),
+                name="chk_points_withdrawal_positive_amount",
+            ),
+        ]
 
     def __str__(self) -> str:
         return f"PointsWithdrawal {self.points_requested}pts - {self.user_id} [{self.status}]"

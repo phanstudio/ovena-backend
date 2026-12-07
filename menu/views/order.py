@@ -45,7 +45,7 @@ from addresses.utils import make_point
 from support_center.services import Role
 from support_center.task import create_system_ticket
 from common.mail.services import send_order_thankyou_email
-from points.tasks import award_referred_first_order_task
+from points.tasks import award_referred_first_order_task, trigger_order_completion_points
 from payments.integrations.errors import TemporaryPaymentError, PermanentPaymentError
 from menu.services.order_cancel import cancel_order, ACTORS
 from points.service import pay_order_with_points, InsufficientPoints
@@ -105,7 +105,7 @@ def create_payment(order):
                 raise
             # time.sleep(RETRY_DELAYS[attempt])
     else:
-        raise last_exc
+        raise last_exc or TemporaryPaymentError("Payment initialization failed after retries.")
 
     order.payment_retry_count = retry_attempts
     order.last_payment_attempt = timezone.now()
@@ -341,6 +341,7 @@ class OrderPaymentView(BaseCustomerAPIView):
 
                 clear_pin_attempts(customer.user.id)
 
+                old_status = order.status
                 try:
                     pay_order_with_points(customer, order)
                 except InsufficientPoints:
@@ -348,10 +349,11 @@ class OrderPaymentView(BaseCustomerAPIView):
                         {"message": "Insufficient points balance for this order."},
                         status=status.HTTP_400_BAD_REQUEST,
                     )
-
-                old_status = order.status
-                order.status = OrderStatus.PENDING
-                order.save(update_fields=["status", "last_modified_at"])
+                except ValueError as exc:
+                    return Response(
+                        {"message": str(exc)},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
 
                 OrderEvent.objects.create(
                     order=order,
@@ -766,10 +768,19 @@ class ResturantOrderView(GenericAPIView):
             )
 
         if convert_referral_for_customer(user=order.orderer.user, order=order):
-            idempotency_key = f"referred-order:{order.id}:{order.orderer.id}"
-            award_referred_first_order_task.delay(
-                referred_id= order.orderer.id, sale_id= order.sale.id, idempotency_key=idempotency_key
-            )
+            idempotency_key = f"referred-order:{order.id}:{order.orderer.user_id}"
+            if getattr(order, "sale_id", None):
+                ref_user_id = str(order.orderer.user_id)
+                ref_sale_id = str(order.sale_id)
+                transaction.on_commit(
+                    lambda: award_referred_first_order_task.delay(
+                        referred_id=ref_user_id,
+                        sale_id=ref_sale_id,
+                        idempotency_key=idempotency_key,
+                    )
+                )
+
+        trigger_order_completion_points(order)
 
         # Log event
         OrderEvent.objects.create(
@@ -944,14 +955,20 @@ class DriverOrderView(BaseDriverAPIView):
                 customer_converted = convert_referral_for_customer(user=customer_user, order=order)
 
         if customer_converted:
-            idempotency_key = f"referred-order:{order.id}:{order.orderer.id}"
-            sale_id = order.sale.id if getattr(order, "sale", None) else None
+            idempotency_key = f"referred-order:{order.id}:{order.orderer.user_id}"
+            sale_id = order.sale_id if getattr(order, "sale_id", None) else None
             if sale_id:
-                award_referred_first_order_task.delay(
-                    referred_id=order.orderer.id,
-                    sale_id=sale_id,
-                    idempotency_key=idempotency_key,
+                ref_user_id = str(order.orderer.user_id)
+                ref_sale_id = str(sale_id)
+                transaction.on_commit(
+                    lambda: award_referred_first_order_task.delay(
+                        referred_id=ref_user_id,
+                        sale_id=ref_sale_id,
+                        idempotency_key=idempotency_key,
+                    )
                 )
+
+        trigger_order_completion_points(order)
 
         if driver:
             driver_user = getattr(driver, "user", None)

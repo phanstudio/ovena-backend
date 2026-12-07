@@ -3,6 +3,7 @@ import environ
 from pathlib import Path
 from datetime import timedelta
 import sys
+from celery.schedules import crontab  # noqa: E402
 
 # Base directory
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -260,6 +261,13 @@ CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
 CELERY_TIMEZONE = "UTC"
+
+CELERY_BEAT_SCHEDULE = {
+    "finalize-monthly-points-leaderboard": {
+        "task": "points.tasks.finalize_leaderboard_task",
+        "schedule": crontab(minute=5, hour=0, day_of_month=1),
+    },
+}
 
 WEBSOCKET_URL = env("WEBSOCKET_URL", default="ws://localhost:8000")
 

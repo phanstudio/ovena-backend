@@ -1,3 +1,4 @@
+from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import permissions, status
 from rest_framework.response import Response
@@ -36,8 +37,10 @@ class SubmitOrderRatingsView(BaseCustomerAPIView):
         if getattr(order, "status", None) not in ("delivered", "completed"):
             return Response({"detail": "You can only rate after delivery."}, status=status.HTTP_400_BAD_REQUEST)
         
-        driver_rating = getattr(rater, "driverrating_given", None)
-        branch_rating = getattr(rater, "branchrating_given", None)
+        already_rated_order = (
+            DriverRating.objects.filter(order=order, rater=rater).exists()
+            or BranchRating.objects.filter(order=order, rater=rater).exists()
+        )
 
         driver_payload = s.validated_data.get("driver")
         if order.picked_up_by_user or order.driver == None:
@@ -55,19 +58,24 @@ class SubmitOrderRatingsView(BaseCustomerAPIView):
             payload["driver_rating"] = DriverRatingReadSerializer(results["driver_rating"]).data
         if results.get("branch_rating"):
             payload["branch_rating"] = BranchRatingReadSerializer(results["branch_rating"]).data
-        
-        if not(driver_rating or branch_rating):
-            rating_type = ""
-            rating_id = None
+
+        if not already_rated_order and (results.get("branch_rating") or results.get("driver_rating")):
             if results.get("branch_rating"):
                 rating_type = "branch"
                 rating_id = results["branch_rating"].id
             else:
                 rating_type = "driver"
                 rating_id = results["driver_rating"].id
-            idempotency_key = f"order-rated:{order.id}:{rater.id}"#:{rating_type}"
-            award_order_rated_task.delay(
-                rater.user.id, rating_id=rating_id, idempotency_key=idempotency_key, rating_type=rating_type
+            idempotency_key = f"order-rated:{order.id}:{rater.id}"
+            rater_user_id = str(rater.user_id)
+            rating_id_str = str(rating_id)
+            transaction.on_commit(
+                lambda: award_order_rated_task.delay(
+                    rater_user_id,
+                    rating_id=rating_id_str,
+                    idempotency_key=idempotency_key,
+                    rating_type=rating_type,
+                )
             )
 
         return Response(payload, status=status.HTTP_200_OK)

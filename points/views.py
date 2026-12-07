@@ -42,6 +42,17 @@ from common.customer.view import BaseCustomerAPIView
 User = get_user_model()
 
 
+def _parse_limit(request, default: int = 50) -> int:
+    raw = request.query_params.get("limit", default)
+    try:
+        limit = int(raw)
+    except (TypeError, ValueError):
+        raise ValueError("limit must be a positive integer")
+    if limit < 1:
+        raise ValueError("limit must be at least 1")
+    return min(limit, leaderboard_service.LEADERBOARD_MAX_LIMIT)
+
+
 # ---------------------------------------------------------------------------
 # Balances -- "list of individuals and their points"
 # ---------------------------------------------------------------------------
@@ -54,22 +65,27 @@ class PointsBalanceListView(generics.ListAPIView):
 
     def get_queryset(self):
         return (
-            User.objects.annotate(
+            User.objects.select_related("customer_profile", "driver_profile")
+            .annotate(
                 points_balance=Coalesce(Sum("points_entries__points"), Value(0))
             )
             .exclude(points_balance=0)
-            .order_by("-points_balance")
-            .values("id", "name", "points_balance")
+            .order_by("-points_balance", "id")
         )
 
     def list(self, request, *args, **kwargs):
-        rows = list(self.get_queryset())
+        qs = self.get_queryset()
+        page = self.paginate_queryset(qs)
+        users = page if page is not None else qs
         data = [
-            {"user_id": str(r["id"]), "name": r["name"] or "", "points_balance": r["points_balance"]}
-            for r in rows
+            {
+                "user_id": str(u.id),
+                "name": leaderboard_service.display_name_for_user(u),
+                "points_balance": u.points_balance,
+            }
+            for u in users
         ]
-        page = self.paginate_queryset(data)
-        serializer = self.get_serializer(page if page is not None else data, many=True)
+        serializer = self.get_serializer(data, many=True)
         if page is not None:
             return self.get_paginated_response(serializer.data)
         return Response(serializer.data)
@@ -85,7 +101,7 @@ class MyPointsBalanceView(generics.RetrieveAPIView):
         user = self.request.user
         return {
             "user_id": str(user.id),
-            "name": getattr(user, "name", "") or "",
+            "name": leaderboard_service.display_name_for_user(user),
             "points_balance": service.get_points_balance(user),
         }
 
@@ -101,7 +117,11 @@ class MyPointsHistoryListView(generics.ListAPIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
-        return PointsLedgerEntry.objects.filter(user=self.request.user).order_by("-created_at")
+        return (
+            PointsLedgerEntry.objects.filter(user=self.request.user)
+            .select_related("proof_content_type")
+            .order_by("-created_at")
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -163,34 +183,19 @@ class PointsWithdrawalRequestResolveView(generics.GenericAPIView):
     def patch(self, request, *args, **kwargs):
         instance = self.get_object()
 
-        # Once money has actually moved (paid), this record is terminal.
-        # Any correction from here on is a refund/chargeback against the
-        # real money ledger, not a points-side reversal -- so we don't let
-        # this endpoint touch a paid request at all.
-        if instance.status == "paid":
-            return Response(
-                {"detail": "This request has already been paid and can't be modified here. "
-                           "Corrections after payout go through the payments ledger, not the points ledger."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         new_status = serializer.validated_data["status"]
 
-        instance.status = new_status
-        instance.resolved_at = timezone.now()
-        instance.save(update_fields=["status", "resolved_at"])
-
-        # A rejection releases the held points back to the user's balance.
-        # This is safe precisely because no money was disbursed yet -- it's
-        # purely undoing a hold on a number that was never real currency.
-        if new_status == "rejected" and instance.ledger_entry_id:
-            service.reverse_points_award(
-                instance.ledger_entry, reason="Withdrawal request rejected"
+        try:
+            resolved = service.resolve_points_withdrawal_request(
+                withdrawal_id=instance.pk,
+                new_status=new_status,
             )
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
-        return Response(PointsWithdrawalRequestSerializer(instance).data)
+        return Response(PointsWithdrawalRequestSerializer(resolved).data)
 
 
 # ---------------------------------------------------------------------------
@@ -210,9 +215,15 @@ class LeaderboardCurrentView(generics.ListAPIView):
     user_type = "customer"
 
     def list(self, request, *args, **kwargs):
-        limit = int(request.query_params.get("limit", 50))
-        data = leaderboard_service.get_live_leaderboard(limit=limit, user_type=self.user_type)
+        try:
+            limit = _parse_limit(request)
+            data = leaderboard_service.get_live_leaderboard(limit=limit, user_type=self.get_user_type(request))
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(self.get_serializer(data, many=True).data)
+
+    def get_user_type(self, request) -> str:
+        return self.user_type
 
 
 class MyLeaderboardRankView(generics.GenericAPIView):
@@ -260,8 +271,11 @@ class LeaderboardSnapshotView(generics.ListAPIView):
         except (ValueError, IndexError):
             return Response({"detail": "period must be formatted YYYY-MM"}, status=status.HTTP_400_BAD_REQUEST)
 
-        limit = int(request.query_params.get("limit", 50))
-        data = leaderboard_service.get_snapshot_leaderboard(period, limit=limit)
+        try:
+            limit = _parse_limit(request)
+            data = leaderboard_service.get_snapshot_leaderboard(period, limit=limit)
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         if not data and period not in leaderboard_service.list_snapshot_periods():
             return Response({"detail": "No finalized leaderboard for that period."}, status=status.HTTP_404_NOT_FOUND)
         return Response(self.get_serializer(data, many=True).data)
@@ -347,10 +361,8 @@ class AdminPointsWithdrawalRequestResolveView(BaseAppAdminAPIView, PointsWithdra
 class AdminLeaderboardCurrentView(BaseAppAdminAPIView, LeaderboardCurrentView):
     serializer_class = AdminLeaderboardEntrySerializer
 
-    def list(self, request, *args, **kwargs):
-        self.user_type:str = self.request.query_params.get("user_type", "customer")\
-            .strip().lower()
-        return super().list(request, *args, **kwargs)
+    def get_user_type(self, request) -> str:
+        return request.query_params.get("user_type", "customer").strip().lower()
 
 class AdminPointsEventRuleListView(BaseAppAdminAPIView, PointsEventRuleListView):
     ...

@@ -68,7 +68,13 @@ class PointsWithdrawalRequestCreateSerializer(serializers.Serializer):
 class PointsWithdrawalResolveSerializer(serializers.Serializer):
     """Input shape for PATCH /points/withdrawals/<id>/resolve/."""
 
-    status = serializers.ChoiceField(choices=[c for c, _ in PointsWithdrawalRequest.STATUS_CHOICES])
+    status = serializers.ChoiceField(
+        choices=[
+            (code, label)
+            for code, label in PointsWithdrawalRequest.STATUS_CHOICES
+            if code != "pending"
+        ]
+    )
 
 
 class LeaderboardEntrySerializer(serializers.Serializer):
@@ -116,7 +122,12 @@ class PointsEventRuleSerializer(serializers.ModelSerializer):
         max_points = attrs.get("max_points", getattr(self.instance, "max_points", None))
 
         has_flat = points_value is not None
+        has_any_range = min_points is not None or max_points is not None
         has_range = min_points is not None and max_points is not None
+        if has_flat and has_any_range:
+            raise serializers.ValidationError(
+                "Set either points_value or min_points/max_points, not both."
+            )
         if not has_flat and not has_range:
             raise serializers.ValidationError(
                 "Set either points_value, or both min_points and max_points."

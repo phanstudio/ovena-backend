@@ -13,7 +13,7 @@ urlpatterns = [
         name="withdrawal-admin-list",
     ),
     path(
-        "withdrawals/<uuid:pk>/resolve/",
+        "withdrawals/<str:pk>/resolve/",
         views.AdminPointsWithdrawalRequestResolveView.as_view(),
         name="withdrawal-resolve",
     ),

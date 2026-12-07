@@ -16,8 +16,6 @@ from ..models import (
 )
 from referrals.services import apply_referral_code
 from phonenumber_field.serializerfields import PhoneNumberField  # type: ignore
-from points.tasks import award_referral_success_task
-from points import service
 from menu.services import has_20_orders_this_month
 
 
@@ -249,19 +247,13 @@ class CreateCustomerSerializer(serializers.Serializer):
                 device_id = request.headers.get("X-Device-ID") if request else None
                 ip_address = request.META.get("REMOTE_ADDR") if request else None
 
-                referral = apply_referral_code(
+                apply_referral_code(
                     user=profile.user,
                     profile=profile,
                     code=referral_code,
                     role="customer",
                     device_id=device_id,
                     ip_address=ip_address,
-                )
-                idempotency_key = f"referral-success:{referral.id}:{profile.id}"
-                award_referral_success_task.delay(
-                    referrer_id=referral.referrer_user_id,
-                    referred_user_id=referral.referee_user_id, 
-                    idempotency_key=idempotency_key,
                 )
             except DjangoValidationError as exc:
                 msg = exc.messages[0] if getattr(exc, "messages", None) else str(exc)

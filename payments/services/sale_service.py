@@ -171,7 +171,11 @@ def process_refund(
     Reverses ledger entries (based on responsible party fault),
     awards compensation points to the customer, and penalizes the responsible party.
     """
-    from points.service import award_refund_compensation
+    from points.service import (
+        award_refund_compensation,
+        refund_order_points,
+        reverse_referral_points_for_sale,
+    )
 
     if isinstance(responsible_party, str):
         responsible_party = ResponsibleParty(responsible_party.lower().strip())
@@ -188,15 +192,32 @@ def process_refund(
     if sale.status == "completed":
         reverse_ledger_entries(sale, reason, responsible_party=responsible_party)
 
+    if sale.payment_source == Sale.SOURCE_POINTS:
+        order = getattr(sale, "order", None)
+        if order is not None:
+            refund_order_points(order, reason=reason)
+        else:
+            logger.error("Points sale %s has no linked order; cannot refund points", sale.id)
+    else:
+        try:
+            with transaction.atomic():
+                award_refund_compensation(
+                    user=sale.payer,
+                    sale=sale,
+                    idempotency_key=f"refund_comp:{sale.id}",
+                    points=int(sale.total_amount // 100),
+                )
+        except Exception as e:
+            logger.error(f"Failed to award refund compensation points for sale {sale.id}: {e}")
+
+    # If this refunded order previously triggered referred_first_order points,
+    # reverse that award and reset referral conversion so refunded orders
+    # never count as successful referrals.
     try:
-        award_refund_compensation(
-            user=sale.payer,
-            sale=sale,
-            idempotency_key=f"refund_comp:{sale.id}",
-            points=int(sale.total_amount // 100),
-        )
+        with transaction.atomic():
+            reverse_referral_points_for_sale(sale, reason=reason)
     except Exception as e:
-        logger.error(f"Failed to award refund compensation points for sale {sale.id}: {e}")
+        logger.error(f"Failed to reverse referral points for refunded sale {sale.id}: {e}")
 
     sale.status = "refunded"
     sale.refunded_at = timezone.now()
