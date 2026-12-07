@@ -37,7 +37,7 @@ def _field_model_specs():
         ("accounts", "BusinessCerd", "business_doc", ImageAsset.STORAGE_PRIVATE, ImageAsset.PURPOSE_BUSINESS_DOC),
         ("accounts", "DriverDocument", "file", ImageAsset.STORAGE_PRIVATE, ImageAsset.PURPOSE_DRIVER_DOC),
         ("menu", "TagGroup", "images", ImageAsset.STORAGE_PUBLIC, ImageAsset.PURPOSE_CATEGORY),
-        ("support_center", "SupportTicketAttachment", "file", ImageAsset.STORAGE_PUBLIC, ImageAsset.PURPOSE_SUPPORT_ATTACHMENT),
+        ("support_center", "SupportTicketAttachment", "file", ImageAsset.STORAGE_PRIVATE, ImageAsset.PURPOSE_SUPPORT_ATTACHMENT),
     ]
 
 

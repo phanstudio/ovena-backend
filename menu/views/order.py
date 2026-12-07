@@ -43,7 +43,7 @@ from driver_api.views import BaseDriverAPIView
 from addresses.serializers import LocationGetSerializer
 from addresses.utils import make_point
 from support_center.services import Role
-from support_center.task import create_system_ticket
+from support_center.tasks import create_system_ticket
 from common.mail.services import send_order_thankyou_email
 from points.tasks import award_referred_first_order_task
 from payments.integrations.errors import TemporaryPaymentError, PermanentPaymentError
@@ -748,13 +748,17 @@ class ResturantOrderView(GenericAPIView):
             driver.current_order = None
             driver.save(update_fields=["is_available", "current_order"])
             # create a support ticket blocking the driver
-            create_system_ticket.delay(
-                user=driver.user,
-                role=Role.OWNER_DRIVER,
-                subject="Failed Order",
-                message="You failed to deliver the order on time",
-                category="order",
-                description="You failed to deliver the order on time",
+            driver_user_id = driver.user_id
+            transaction.on_commit(
+                lambda uid=driver_user_id: create_system_ticket.delay(
+                    user_id=uid,
+                    role=Role.OWNER_DRIVER.value,
+                    subject="Failed Order",
+                    message="You failed to deliver the order on time",
+                    category="order",
+                    description="You failed to deliver the order on time",
+                    is_blocking=True,
+                )
             )
 
         # Verify delivery code

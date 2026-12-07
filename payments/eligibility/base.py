@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import logging
 from datetime import timedelta
+
+logger = logging.getLogger(__name__)
 
 from django.db.models import Sum
 from django.utils import timezone
@@ -243,7 +246,11 @@ class DriverWithdrawalEvaluator(WithdrawalEligibilityEvaluator):
                 is_blocking=True,
             ).exists()
         except Exception:
-            return True
+            logger.exception(
+                "Failed to evaluate blocking support tickets for user=%s; failing closed.",
+                self.user_id if hasattr(self, "user_id") else getattr(self.user, "id", None),
+            )
+            return False
 
     def evaluate(self) -> WithdrawalDecision:
         decision = super().evaluate()

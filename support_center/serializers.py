@@ -1,13 +1,14 @@
+from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
 from driver_api.models import SupportFAQCategory, SupportFAQItem
 from support_center.models import (
-    SupportTicket,
-    SupportTicketMessage,
-    SupportTicketAttachment,
     MAX_ATTACHMENT_SIZE_BYTES,
+    SupportTicket,
+    SupportTicketAttachment,
+    SupportTicketMessage,
 )
-from django.contrib.auth import get_user_model
+from support_center.permissions import ASSIGNABLE_SUPPORT_ADMIN_ROLES
 
 User = get_user_model()
 
@@ -16,9 +17,16 @@ ALLOWED_ATTACHMENT_CONTENT_TYPES = {
     "image/jpeg",
     "image/png",
     "image/webp",
-    "image/heic",
 }
 MAX_ATTACHMENTS_PER_MESSAGE = 5
+
+
+def get_assignable_admin_queryset():
+    qs = User.objects.filter(is_active=True, app_admin__isnull=False)
+    if ASSIGNABLE_SUPPORT_ADMIN_ROLES:
+        qs = qs.filter(app_admin__role__in=ASSIGNABLE_SUPPORT_ADMIN_ROLES)
+    return qs
+
 
 class FAQCategorySerializer(serializers.ModelSerializer):
     class Meta:
@@ -35,14 +43,8 @@ class FAQItemSerializer(serializers.ModelSerializer):
 
 
 class TicketListSerializer(serializers.ModelSerializer):
-    owner_email = serializers.EmailField(
-        source="owner.email",
-        read_only=True
-    )
-    owner_id = serializers.CharField(
-        source="owner.id",
-        read_only=True
-    )
+    owner_email = serializers.EmailField(source="owner.email", read_only=True)
+    owner_id = serializers.CharField(source="owner.id", read_only=True)
 
     class Meta:
         model = SupportTicket
@@ -73,7 +75,7 @@ class AttachmentValidationMixin:
         for f in files:
             if f.content_type not in ALLOWED_ATTACHMENT_CONTENT_TYPES:
                 raise serializers.ValidationError(
-                    f"'{f.name}' is not a supported image type. Allowed: jpg, png, webp, heic."
+                    f"'{f.name}' is not a supported image type. Allowed: jpg, png, webp."
                 )
             if f.size > MAX_ATTACHMENT_SIZE_BYTES:
                 raise serializers.ValidationError(
@@ -98,14 +100,9 @@ class TicketCreateSerializer(AttachmentValidationMixin, serializers.ModelSeriali
 
 
 class TicketDetailSerializer(serializers.ModelSerializer):
-    owner_email = serializers.CharField(
-        source="owner.email",
-        read_only=True
-    )
-    owner_id = serializers.CharField(
-        source="owner.id",
-        read_only=True
-    )
+    owner_email = serializers.CharField(source="owner.email", read_only=True)
+    owner_id = serializers.CharField(source="owner.id", read_only=True)
+
     class Meta:
         model = SupportTicket
         fields = [
@@ -149,7 +146,6 @@ class TicketMessageSerializer(serializers.ModelSerializer):
 
 class TicketMessageCreateSerializer(AttachmentValidationMixin, serializers.Serializer):
     message = serializers.CharField()
-    # New field: real file uploads (multipart/form-data), images only.
     attachments = serializers.ListField(
         child=serializers.ImageField(),
         required=False,
@@ -180,17 +176,16 @@ class BusinessTicketMessageCreateSerializer(TicketMessageCreateSerializer):
 class AppAdminTicketCreateSerializer(TicketCreateSerializer):
     user_id = serializers.PrimaryKeyRelatedField(
         queryset=User.objects.all(),
-        source="owner"   # maps directly to SupportTicket.owner
+        source="owner",  # maps directly to SupportTicket.owner
     )
-
-    role = serializers.ChoiceField(
-        choices=SupportTicket.OWNER_CHOICES
-    )
+    role = serializers.ChoiceField(choices=SupportTicket.OWNER_CHOICES)
+    is_blocking = serializers.BooleanField(required=False, default=False)
 
     class Meta(TicketCreateSerializer.Meta):
         fields = TicketCreateSerializer.Meta.fields + [
             "user_id",
             "role",
+            "is_blocking",
         ]
 
 
@@ -200,7 +195,7 @@ class AppAdminTicketListSerializer(TicketListSerializer):
 
     def get_assigned_identifier(self, obj):
         if obj.assigned_to:
-            return obj.assigned_to.email or obj.assigned_to.phone_number
+            return obj.assigned_to.email or str(obj.assigned_to.phone_number or "")
         return None
 
     class Meta(TicketListSerializer.Meta):
@@ -209,8 +204,28 @@ class AppAdminTicketListSerializer(TicketListSerializer):
             "assigned_identifier",
         ]
 
+
+class AppAdminTicketDetailSerializer(TicketDetailSerializer):
+    assigned_to = serializers.PrimaryKeyRelatedField(read_only=True)
+    assigned_identifier = serializers.SerializerMethodField()
+    created_by = serializers.PrimaryKeyRelatedField(read_only=True)
+
+    def get_assigned_identifier(self, obj):
+        if obj.assigned_to:
+            return obj.assigned_to.email or str(obj.assigned_to.phone_number or "")
+        return None
+
+    class Meta(TicketDetailSerializer.Meta):
+        fields = TicketDetailSerializer.Meta.fields + [
+            "assigned_to",
+            "assigned_identifier",
+            "created_by",
+            "created_by_type",
+        ]
+
+
 class SupportTicketAssignSerializer(serializers.Serializer):
     user_id = serializers.PrimaryKeyRelatedField(
-        queryset=User.objects.filter(app_admin__isnull=False),
+        queryset=User.objects.filter(app_admin__isnull=False, is_active=True,),
         source="user"
     )

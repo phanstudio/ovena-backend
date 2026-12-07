@@ -86,19 +86,40 @@ def flag_withdrawal(withdrawal: Withdrawal, reason: str, failed_entry_ids: list[
 
     # 2. Dispatch high-priority support ticket
     try:
-        from support_center.task import create_system_ticket
+        from django.db import transaction
 
-        create_system_ticket(
-            user=withdrawal.user,
-            role="customer",
+        from support_center.models import SupportTicket
+        from support_center.services import (
+            Role,
+            SenderRole,
+            create_system_support_ticket,
+            resolve_user_support_role,
+        )
+        from support_center.tasks import auto_assign_ticket
+
+        owner_role = resolve_user_support_role(withdrawal.user, default=Role.OWNER_CUSTOMER)
+        ticket = create_system_support_ticket(
+            owner=withdrawal.user,
+            role=owner_role,
+            created_by_type=SenderRole.SENDER_SYSTEM,
+            created_by=None,
             subject=f"[SECURITY] Withdrawal Ledger Tampering Flagged ({withdrawal.id})",
             message=(
                 f"Withdrawal {withdrawal.id} for user {withdrawal.user_id} was flagged.\n"
                 f"Reason: {reason}\n"
                 f"Failed Row IDs: {failed_entry_ids or []}"
             ),
+            description=(
+                f"Withdrawal {withdrawal.id} for user {withdrawal.user_id} was flagged.\n"
+                f"Reason: {reason}\n"
+                f"Failed Row IDs: {failed_entry_ids or []}"
+            ),
             category="security",
+            priority=SupportTicket.PRIORITY_HIGH,
+            is_blocking=True,
         )
+        ticket_id = str(ticket.id)
+        transaction.on_commit(lambda tid=ticket_id: auto_assign_ticket.delay(tid))
     except Exception as exc:
         logger.warning("Failed to auto-create security support ticket: %s", exc)
 

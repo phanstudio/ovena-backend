@@ -260,6 +260,16 @@ CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
 CELERY_TIMEZONE = "UTC"
+# CELERY_BEAT_SCHEDULE = {
+#     "cleanup-stale-pending-uploads-daily": {
+#         "task": "image.tasks.cleanup_stale_pending_uploads",
+#         "schedule": 60 * 60 * 24,  # daily
+#     },
+#     "purge-expired-support-attachments-daily": {
+#         "task": "image.tasks.purge_expired_support_attachments",
+#         "schedule": 60 * 60 * 24,  # daily
+#     },
+# }
 
 WEBSOCKET_URL = env("WEBSOCKET_URL", default="ws://localhost:8000")
 

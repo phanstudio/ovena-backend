@@ -63,7 +63,7 @@ def in_memory_media_storages(settings):
         (Business._meta.get_field("business_logo"), pub_storage),
         (BusinessSubscription._meta.get_field("carousel_image"), pub_storage),
         (TagGroup._meta.get_field("images"), pub_storage),
-        (SupportTicketAttachment._meta.get_field("file"), pub_storage),
+        (SupportTicketAttachment._meta.get_field("file"), priv_storage),
         (BusinessCerd._meta.get_field("business_doc"), priv_storage),
         (DriverDocument._meta.get_field("file"), priv_storage),
     ]

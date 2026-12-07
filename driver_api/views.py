@@ -11,16 +11,12 @@ from drf_spectacular.utils import extend_schema # type: ignore
 from accounts.models import DriverAvailability, DriverProfile
 from authflow.authentication import CustomDriverAuth
 from authflow.permissions import IsDriver, IsNotSuspended
-from driver_api.models import (
-    SupportFAQItem,
-)
 from driver_api.serializers import (
     AnalysisPerformanceQuerySerializer,
     DriverAvailabilityUpdateSerializer,
     DriverDashboardSerializer,
     DriverProfileSerializer,
     EarningsSummarySerializer,
-    FAQItemSerializer,
     LedgerEntrySerializer,
     WithdrawalEligibilitySerializer,
     WithdrawalRequestCreateSerializer,
@@ -197,12 +193,6 @@ class DriverAvailabilityView(BaseDriverAPIView):
                 },
             }
         )
-
-
-class DriverFAQListView(BaseDriverAPIView):
-    def get(self, request):
-        qs = SupportFAQItem.objects.filter(is_active=True, category__is_active=True).select_related("category")
-        return Response({"detail": "FAQ list", "data": FAQItemSerializer(qs, many=True).data})
 
 
 class DriverEarningsSummaryView(BaseDriverAPIView):
