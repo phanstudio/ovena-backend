@@ -1,34 +1,48 @@
-"""
-Global category tagging — bulk suggestion + admin review flow.
-
-This file is organized in four sections, meant to live in their
-respective places in the project (models.py / services/tagging.py /
-views.py / urls.py). Kept together here for easy review.
-
-Design decisions this implements:
-- MenuCategory <-> GlobalTag is many-to-many (a category can legitimately
-  match more than one tag, e.g. "Grilled Chicken" -> Chicken + Grilled).
-- Suggestions are business-scoped and bulk: walk every category for a
-  business in one call, so the admin reviews/edits everything together
-  instead of tag-by-tag.
-- Already-attached tags are excluded from "suggested" so the admin only
-  sees new candidates, not stuff they've already accepted.
-- No external dependencies (no Postgres trigram extension required) —
-  pure Python scoring so it works regardless of DB backend. If you're
-  on Postgres and want faster/better fuzzy matching at scale later,
-  swap _similarity_score's SequenceMatcher for TrigramSimilarity.
-"""
-
-# ============================================================
-# 1. models.py  — add M2M tags to MenuCategory
-# ============================================================
+import re
+import unicodedata
 
 from django.db import models
-from django.utils.text import slugify
+from django.db.models.functions import Lower
+
+
+def build_clean_slug(value: str, max_length: int = 50) -> str:
+    """
+    Build a strict slug: lowercase ASCII alphanumeric + hyphens only.
+    All whitespace becomes '-', and all other special characters (including '_')
+    are removed. Consecutive hyphens are collapsed and edge hyphens trimmed.
+    """
+    text = (
+        unicodedata.normalize("NFKD", value or "")
+        .encode("ascii", "ignore")
+        .decode("ascii")
+    )
+    text = text.lower().strip()
+    text = re.sub(r"\s+", "-", text)
+    text = re.sub(r"[^a-z0-9-]", "", text)
+    text = re.sub(r"-+", "-", text).strip("-")
+    return text[:max_length].rstrip("-")
+
+
+def _generate_unique_slug(instance, fallback: str = "item") -> str:
+    max_length = instance._meta.get_field("slug").max_length
+    base = build_clean_slug(instance.name, max_length=max_length) or fallback
+    qs = instance.__class__.objects.all()
+    if instance.pk is not None:
+        qs = qs.exclude(pk=instance.pk)
+
+    candidate = base
+    counter = 2
+    while qs.filter(slug=candidate).exists():
+        suffix = f"-{counter}"
+        trimmed_base = base[: max_length - len(suffix)].rstrip("-") or fallback
+        candidate = f"{trimmed_base}{suffix}"
+        counter += 1
+    return candidate
+
 
 class TagGroup(models.Model):
     """
-    Platform-wide, curated taxonomy used for cross-business search/discovery.
+    Platform-wide, curated taxonomy group used for cross-business search/discovery.
     Not owned by any single business. Kept admin-managed to avoid
     near-duplicate sprawl (Burger / Burgers / burger).
     """
@@ -36,9 +50,18 @@ class TagGroup(models.Model):
     slug = models.SlugField(unique=True, blank=True)
     images = models.ImageField(upload_to="categories/images/", null=True, blank=True)
 
+    class Meta:
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(
+                Lower("name"),
+                name="unique_taggroup_name_ci",
+            ),
+        ]
+
     def save(self, *args, **kwargs):
-        if not self.slug:
-            self.slug = slugify(self.name)
+        self.name = (self.name or "").strip()
+        self.slug = _generate_unique_slug(self, fallback="group")
         super().save(*args, **kwargs)
 
     def __str__(self):
@@ -47,7 +70,7 @@ class TagGroup(models.Model):
 
 class GlobalTag(models.Model):
     """
-    Platform-wide, curated taxonomy used for cross-business search/discovery.
+    Platform-wide, curated tag used for cross-business search/discovery.
     Not owned by any single business. Kept admin-managed to avoid
     near-duplicate sprawl (Burger / Burgers / burger).
     """
@@ -59,12 +82,21 @@ class GlobalTag(models.Model):
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
-        related_name="tags"
+        related_name="tags",
     )
 
+    class Meta:
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(
+                Lower("name"),
+                name="unique_globaltag_name_ci",
+            ),
+        ]
+
     def save(self, *args, **kwargs):
-        if not self.slug:
-            self.slug = slugify(self.name)
+        self.name = (self.name or "").strip()
+        self.slug = _generate_unique_slug(self, fallback="tag")
         super().save(*args, **kwargs)
 
     def __str__(self):
