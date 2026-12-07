@@ -202,7 +202,11 @@ def test_celery_cleanup_stale_pending_and_expired_support_attachments(
         uploaded_by=user,
     )
     old_asset = register_asset_for_field(
-        old_att, "file", purpose=ImageAsset.PURPOSE_SUPPORT_ATTACHMENT, uploaded_by=user
+        old_att,
+        "file",
+        purpose=ImageAsset.PURPOSE_SUPPORT_ATTACHMENT,
+        storage_alias=ImageAsset.STORAGE_PRIVATE,
+        uploaded_by=user,
     )
     SupportTicketAttachment.objects.filter(id=old_att.id).update(
         created_at=timezone.now() - timedelta(days=200)
@@ -222,5 +226,5 @@ def test_celery_cleanup_stale_pending_and_expired_support_attachments(
     assert purge_res["deleted_count"] == 1
     assert not SupportTicketAttachment.objects.filter(id=old_att.id).exists()
     assert not ImageAsset.objects.filter(id=old_asset.id).exists()
-    assert not pub.exists(old_name)
+    assert not in_memory_media_storages["private"].exists(old_name)
     assert SupportTicketAttachment.objects.filter(id=recent_att.id).exists()

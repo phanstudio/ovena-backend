@@ -74,8 +74,10 @@ def test_flag_withdrawal_quarantine_and_ticket(monkeypatch):
 
     def fake_ticket(**kwargs):
         ticket_created.append(kwargs)
+        return type("FakeTicket", (), {"id": "fake-ticket-id"})()
 
-    monkeypatch.setattr("support_center.task.create_system_ticket", fake_ticket)
+    monkeypatch.setattr("support_center.services.create_system_support_ticket", fake_ticket)
+    monkeypatch.setattr("support_center.tasks.auto_assign_ticket.delay", lambda *_a, **_kw: None)
 
     flag_withdrawal(withdrawal, reason="Hash chain discrepancy detected", failed_entry_ids=["fake-id-1"])
 

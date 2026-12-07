@@ -73,7 +73,7 @@ def on_tag_group_deleted(sender, instance, **kwargs):
 def on_support_attachment_deleted(sender, instance, **kwargs):
     _cleanup_deleted_field_files(
         instance,
-        [("file", ImageAsset.STORAGE_PUBLIC)],
+        [("file", ImageAsset.STORAGE_PRIVATE)],
     )
 
 

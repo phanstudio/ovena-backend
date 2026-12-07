@@ -65,15 +65,15 @@ def purge_expired_support_attachments(retention_days: int | None = None) -> dict
         total_bytes += int(att.file_size or 0)
         name = getattr(att.file, "name", "") or ""
         if name:
-            keys.append(S3StorageService.build_full_key(name, ImageAsset.STORAGE_PUBLIC))
+            keys.append(S3StorageService.build_full_key(name, ImageAsset.STORAGE_PRIVATE))
 
     with transaction.atomic():
         if keys:
-            remove_assets_for_keys_or_urls(keys, storage_alias=ImageAsset.STORAGE_PUBLIC)
+            remove_assets_for_keys_or_urls(keys, storage_alias=ImageAsset.STORAGE_PRIVATE)
         with suppress_image_signals():
             deleted_count, _ = SupportTicketAttachment.objects.filter(id__in=ids).delete()
         if keys:
-            S3StorageService.schedule_delete_keys(keys, storage_alias=ImageAsset.STORAGE_PUBLIC)
+            S3StorageService.schedule_delete_keys(keys, storage_alias=ImageAsset.STORAGE_PRIVATE)
 
     return {
         "deleted_count": deleted_count,

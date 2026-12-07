@@ -32,6 +32,19 @@ services:
       DJANGO_SETTINGS_MODULE: core.settings
       PYTHONUNBUFFERED: "1"
 
+  celery-beat:
+    build: .
+    env_file: .env
+    command: celery -A core beat -l info
+    depends_on:
+      - redis
+    entrypoint: []
+    volumes:
+      - .:/app
+    environment:
+      DJANGO_SETTINGS_MODULE: core.settings
+      PYTHONUNBUFFERED: "1"
+
   redis:
     image: redis:7-alpine
     ports:

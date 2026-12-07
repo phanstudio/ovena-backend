@@ -2,13 +2,18 @@ import os
 import uuid
 
 from django.conf import settings
+from django.core.files.storage import storages
 from django.core.validators import FileExtensionValidator
 from django.db import models
 from authflow.services.model import AbstractBaseModel, AbstractUBaseModel
 
 # Keep this in sync with ALLOWED_ATTACHMENT_CONTENT_TYPES in serializers.py
-ALLOWED_ATTACHMENT_EXTENSIONS = ["jpg", "jpeg", "png", "webp", "heic"]
+ALLOWED_ATTACHMENT_EXTENSIONS = ["jpg", "jpeg", "png", "webp"]
 MAX_ATTACHMENT_SIZE_BYTES = 5 * 1024 * 1024  # 5MB
+
+
+def get_private_storage():
+    return storages["private"]
 
 
 def ticket_attachment_upload_path(instance, filename):
@@ -140,6 +145,7 @@ class SupportTicketAttachment(AbstractBaseModel):
     # a real image, on top of the extension whitelist below.
     file = models.ImageField(
         upload_to=ticket_attachment_upload_path,
+        storage=get_private_storage,
         validators=[FileExtensionValidator(allowed_extensions=ALLOWED_ATTACHMENT_EXTENSIONS)],
     )
     original_filename = models.CharField(max_length=255, blank=True)
