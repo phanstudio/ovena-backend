@@ -1,56 +1,77 @@
-
-# ============================================================
-# 4. management/commands/seed_global_tags.py — starter tag list
-# ============================================================
 """
 Run with: python manage.py seed_global_tags
 Idempotent — safe to re-run, get_or_create skips anything that exists.
-Includes Nigerian/local dishes alongside the generic set since that's
-the primary market; trim/extend to fit your actual business mix.
+Seeds TagGroups and starter GlobalTags linked to their default groups.
+Existing tags that already have a group assigned are left untouched.
 """
 
-SEED_TAGS = [
-    # Food type
-    "Burgers", "Pizza", "Sushi", "Sandwiches", "Salads", "Pasta", "Tacos",
-    "Noodles", "Soups", "Seafood", "Steak", "BBQ", "Fried Chicken", "Wings",
-    "Ribs", "Kebabs", "Shawarma", "Burritos", "Wraps", "Breakfast", "Brunch",
-    "Desserts", "Ice Cream", "Bakery", "Pastries", "Cakes",
-    # Drinks
-    "Coffee", "Tea", "Smoothies", "Juices", "Cocktails", "Beer", "Wine", "Drinks",
-    # Cuisine
-    "Italian", "Chinese", "Japanese", "Indian", "Mexican", "Thai", "Korean",
-    "Vietnamese", "Lebanese", "Turkish", "Nigerian", "Continental", "American",
-    "French", "Mediterranean", "Ethiopian", "Caribbean", "Fusion",
-    # Local / Nigerian dishes
-    "Jollof Rice", "Suya", "Amala", "Efo Riro", "Pepper Soup", "Small Chops",
-    "Fried Rice", "Pounded Yam", "Egusi", "Asun", "Moin Moin",
-    # Dietary
-    "Vegan", "Vegetarian", "Gluten-Free", "Halal", "Keto", "Low-Carb",
-    "Organic", "Dairy-Free",
-    # Service / meal style
-    "Fast Food", "Fine Dining", "Casual Dining", "Buffet", "Grill",
-    "Street Food", "Kids Menu", "Combo Meals", "Family Meals",
-    "Party Packs", "Catering",
-]
-
-# --- management/commands/seed_global_tags.py ---
 from django.core.management.base import BaseCommand
 
 
+SEED_TAG_GROUPS = {
+    "Food Type": [
+        "Burgers", "Pizza", "Sushi", "Sandwiches", "Salads", "Pasta", "Tacos",
+        "Noodles", "Soups", "Seafood", "Steak", "BBQ", "Fried Chicken", "Wings",
+        "Ribs", "Kebabs", "Shawarma", "Burritos", "Wraps", "Breakfast", "Brunch",
+        "Desserts", "Ice Cream", "Bakery", "Pastries", "Cakes",
+    ],
+    "Drinks": [
+        "Coffee", "Tea", "Smoothies", "Juices", "Cocktails", "Beer", "Wine", "Drinks",
+    ],
+    "Cuisine": [
+        "Italian", "Chinese", "Japanese", "Indian", "Mexican", "Thai", "Korean",
+        "Vietnamese", "Lebanese", "Turkish", "Nigerian", "Continental", "American",
+        "French", "Mediterranean", "Ethiopian", "Caribbean", "Fusion",
+    ],
+    "Local Dishes": [
+        "Jollof Rice", "Suya", "Amala", "Efo Riro", "Pepper Soup", "Small Chops",
+        "Fried Rice", "Pounded Yam", "Egusi", "Asun", "Moin Moin",
+    ],
+    "Dietary": [
+        "Vegan", "Vegetarian", "Gluten-Free", "Halal", "Keto", "Low-Carb",
+        "Organic", "Dairy-Free",
+    ],
+    "Meal Style": [
+        "Fast Food", "Fine Dining", "Casual Dining", "Buffet", "Grill",
+        "Street Food", "Kids Menu", "Combo Meals", "Family Meals",
+        "Party Packs", "Catering",
+    ],
+}
+
+# Flat list preserved for backwards compatibility with any imports
+SEED_TAGS = [tag for tags in SEED_TAG_GROUPS.values() for tag in tags]
+
+
 class Command(BaseCommand):
-    help = "Seed GlobalTag with a common starter set. Safe to re-run."
+    help = "Seed TagGroup and GlobalTag with a common starter set. Safe to re-run."
 
     def handle(self, *args, **options):
-        from menu.models.categories import GlobalTag  # adjust import path to your app
+        from menu.models.categories import GlobalTag, TagGroup
 
-        created_count = 0
-        for name in SEED_TAGS:
-            _, created = GlobalTag.objects.get_or_create(
-                name__iexact=name,
-                defaults={"name": name},
+        groups_created = 0
+        tags_created = 0
+        tags_linked = 0
+
+        for group_name, tag_names in SEED_TAG_GROUPS.items():
+            group = TagGroup.objects.filter(name__iexact=group_name).first()
+            if group is None:
+                group = TagGroup.objects.create(name=group_name)
+                groups_created += 1
+
+            for name in tag_names:
+                tag = GlobalTag.objects.filter(name__iexact=name).first()
+                if tag is None:
+                    GlobalTag.objects.create(name=name, group=group)
+                    tags_created += 1
+                elif tag.group_id is None:
+                    tag.group = group
+                    tag.save(update_fields=["group"])
+                    tags_linked += 1
+
+        self.stdout.write(
+            self.style.SUCCESS(
+                f"Seeded {groups_created} new tag groups, {tags_created} new tags, "
+                f"and linked {tags_linked} ungrouped tags "
+                f"({len(SEED_TAGS) - tags_created} already existed)."
             )
-            created_count += int(created)
-
-        self.stdout.write(self.style.SUCCESS(
-            f"Seeded {created_count} new tags ({len(SEED_TAGS) - created_count} already existed)."
-        ))
+        )

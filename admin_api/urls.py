@@ -85,5 +85,6 @@ urlpatterns = [
     path("", include(analytics_endpoints)),
     path("", include(marketing_endpoints)),
     path("points/", include("points.external_urls.admin")),
+    path("tags/", include("menu.external_urls.admin")),
     path("", include("notifications.urls.admin")),
 ]

@@ -263,7 +263,7 @@ def test_tag_group_carousel_and_driver_private_doc(
 
     # TagGroup create/update/delete validates & cleans up S3
     tg_resp = admin_client.post(
-        "/api/menu/cat/tag-groups/",
+        "/api/admin/tags/tag-groups/",
         {"name": "Burgers", "images": make_uploaded_image("tg1.png")},
         format="multipart",
     )
@@ -273,7 +273,7 @@ def test_tag_group_carousel_and_driver_private_doc(
     assert pub.exists(tg_img1)
 
     tg_patch = admin_client.patch(
-        f"/api/menu/cat/tag-groups/{tg.id}/",
+        f"/api/admin/tags/tag-groups/{tg.id}/",
         {"images": make_uploaded_image("tg2.png")},
         format="multipart",
     )

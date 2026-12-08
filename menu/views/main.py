@@ -89,7 +89,16 @@ class LocationDependantMixin(LocationProviderMixin):
         if lat is None or lng is None:
             return None
 
-        return Point(float(lng), float(lat), srid=4326)
+        try:
+            lat_f = float(lat)
+            lng_f = float(lng)
+        except (TypeError, ValueError):
+            return None
+
+        if not (-90.0 <= lat_f <= 90.0 and -180.0 <= lng_f <= 180.0):
+            return None
+
+        return Point(lng_f, lat_f, srid=4326)
     
     def get_point_error(self):
         return "No location sent, either (longitude or latitude) is missing or incorrect."

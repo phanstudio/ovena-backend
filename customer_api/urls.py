@@ -17,6 +17,7 @@ urlpatterns = [
     ),
     path("ref/", include("referrals.external_urls.customer")),
     path("rating/", include("ratings.external_urls.customer")),
+    path("tags/", include("menu.external_urls.customer")),
     path("", include("support_center.urls.customer")),
     path("", include("notifications.urls.customer")),
     path("", include("payments.subscriptions.urls.client")),

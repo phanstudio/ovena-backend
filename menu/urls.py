@@ -4,19 +4,6 @@ import menu.views.business as bmenuview
 import menu.views.delete as deleteview
 from business_api.routers import BaseBranchRouter
 
-from .views.tagging import (
-    BusinessTagSuggestionsView,
-    CategoryTagsUpdateView,
-    GlobalTagCreateView,
-    NewTagSuggestionsView,
-    TagGroupListCreateView,
-    TagGroupDetailView,
-    GlobalTagListView,
-    GlobalTagDeleteView,
-    CategorySearchView,
-    TagGroupListView
-)
-
 router = BaseBranchRouter("")
 
 business_urls = [
@@ -55,25 +42,6 @@ customer_urls = [
     path('businesses/<int:business_id>/', views.BusinessDetailView.as_view(), name='business-detail'),
 ]
 
-category_urls = [
-    path("businesses/<int:business_id>/tag-suggestions/", BusinessTagSuggestionsView.as_view()),
-    path("categories/<int:category_id>/tags/", CategoryTagsUpdateView.as_view()),
-    path("tags/new-tag-suggestions/", NewTagSuggestionsView.as_view()),
-
-    # Tag groups
-    path("tag-groups/",TagGroupListCreateView.as_view(),name="tag-group-list-create",),
-    path("tag-groups/<int:pk>/",TagGroupDetailView.as_view(),name="tag-group-detail",),
-
-    # Global tags
-    path("tags/", GlobalTagCreateView.as_view()),
-    path("global-tags/",GlobalTagListView.as_view(),name="global-tag-list",),
-    path("global-tags/<int:pk>/",GlobalTagDeleteView.as_view(),name="global-tag-delete",),
-
-    #customer views
-    path("categories/search/",CategorySearchView.as_view(),name="category-search",),
-    path("categories/tag/list",TagGroupListView.as_view(),name="tag-list",),
-]
-
 urlpatterns = [
     path("restaurant-order/", views.ResturantOrderView.as_view(), name="restaurant-order"),
     path("driver-order/", views.DriverOrderView.as_view(), name="driver-order"),
@@ -85,5 +53,4 @@ urlpatterns = [
     path("update-menus/", views.UpdateMenusView.as_view(), name="update-menus"),
     path("", include(business_urls)),
     path("", include(customer_urls)),
-    path("cat/", include(category_urls)),
 ]
