@@ -77,7 +77,7 @@ urlpatterns = [
 
     path("send-email-otp/", SendEmailOTPView.as_view(), name="send-email-otp"),
     path("verify-email-otp/", VerifyEmailOTPView.as_view(), name="verify-email-otp"),
-    path("otp/action/send/", otp_views.SendActionOTPView.as_view(), name="action-otp-send"),
+    # path("otp/action/send/", otp_views.SendActionOTPView.as_view(), name="action-otp-send"),
 
     path("", include(token_urls)),
     path("onboard/", include(buisness_onboarding_urls)),

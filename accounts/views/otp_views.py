@@ -312,93 +312,93 @@ class ActionOTPSendSerializer(serializers.Serializer):
     target = serializers.CharField(required=False, allow_blank=True, default="")
 
 
-class SendActionOTPView(BaseAuthenticatedAPIView):
-    """
-    POST /api/accounts/otp/action/send/
-    Authenticated sender for non-login action OTPs (actor_intent, pin_reset,
-    onboarding_verify, business_action, bank_change, change_phone, change_email).
-    Strictly rejects `auth_login_signup`.
-    """
+# class SendActionOTPView(BaseAuthenticatedAPIView):
+#     """
+#     POST /api/accounts/otp/action/send/
+#     Authenticated sender for non-login action OTPs (actor_intent, pin_reset,
+#     onboarding_verify, business_action, bank_change, change_phone, change_email).
+#     Strictly rejects `auth_login_signup`.
+#     """
 
-    serializer_class = ActionOTPSendSerializer
+#     serializer_class = ActionOTPSendSerializer
 
-    def post(self, request):
-        vd = self.get_validated_data()
-        purpose = vd["purpose"]
-        channel = vd["channel"]
-        user = request.user
+#     def post(self, request):
+#         vd = self.get_validated_data()
+#         purpose = vd["purpose"]
+#         channel = vd["channel"]
+#         user = request.user
 
-        # Default target to the authenticated user's verified email/phone unless changing contact
-        if purpose in (OTPPurpose.CHANGE_PHONE, OTPPurpose.CHANGE_EMAIL):
-            target = (vd.get("target") or "").strip()
-            if not target:
-                return Response(
-                    {"error": f"'target' is required for purpose '{purpose}'."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            resolved_channel = "phone" if purpose == OTPPurpose.CHANGE_PHONE else "email"
-            sig = ActionOTPService.send(
-                channel=resolved_channel, identifier=target, purpose=purpose
-            )
-            return Response(
-                {
-                    "detail": "Action OTP sent.",
-                    "purpose": purpose,
-                    "channel_used": resolved_channel,
-                    "otp_signature": sig,
-                }
-            )
+#         # Default target to the authenticated user's verified email/phone unless changing contact
+#         if purpose in (OTPPurpose.CHANGE_PHONE, OTPPurpose.CHANGE_EMAIL):
+#             target = (vd.get("target") or "").strip()
+#             if not target:
+#                 return Response(
+#                     {"error": f"'target' is required for purpose '{purpose}'."},
+#                     status=status.HTTP_400_BAD_REQUEST,
+#                 )
+#             resolved_channel = "phone" if purpose == OTPPurpose.CHANGE_PHONE else "email"
+#             sig = ActionOTPService.send(
+#                 channel=resolved_channel, identifier=target, purpose=purpose
+#             )
+#             return Response(
+#                 {
+#                     "detail": "Action OTP sent.",
+#                     "purpose": purpose,
+#                     "channel_used": resolved_channel,
+#                     "otp_signature": sig,
+#                 }
+#             )
 
-        phone_num = get_phone_number(user.phone_number) if user.phone_number else None
-        email_addr = user.email or None
+#         phone_num = get_phone_number(user.phone_number) if user.phone_number else None
+#         email_addr = user.email or None
 
-        if channel == "email":
-            if not email_addr:
-                return Response(
-                    {"error": "No email address on account."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            sig = ActionOTPService.send(
-                channel="email", identifier=email_addr, purpose=purpose
-            )
-            return Response(
-                {
-                    "detail": "Action OTP sent.",
-                    "purpose": purpose,
-                    "channel_used": "email",
-                    "otp_signature": sig,
-                }
-            )
+#         if channel == "email":
+#             if not email_addr:
+#                 return Response(
+#                     {"error": "No email address on account."},
+#                     status=status.HTTP_400_BAD_REQUEST,
+#                 )
+#             sig = ActionOTPService.send(
+#                 channel="email", identifier=email_addr, purpose=purpose
+#             )
+#             return Response(
+#                 {
+#                     "detail": "Action OTP sent.",
+#                     "purpose": purpose,
+#                     "channel_used": "email",
+#                     "otp_signature": sig,
+#                 }
+#             )
 
-        if channel == "phone":
-            if not phone_num:
-                return Response(
-                    {"error": "No phone number on account."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            sig = ActionOTPService.send(
-                channel="phone", identifier=phone_num, purpose=purpose
-            )
-            return Response(
-                {
-                    "detail": "Action OTP sent.",
-                    "purpose": purpose,
-                    "channel_used": "phone",
-                    "otp_signature": sig,
-                }
-            )
+#         if channel == "phone":
+#             if not phone_num:
+#                 return Response(
+#                     {"error": "No phone number on account."},
+#                     status=status.HTTP_400_BAD_REQUEST,
+#                 )
+#             sig = ActionOTPService.send(
+#                 channel="phone", identifier=phone_num, purpose=purpose
+#             )
+#             return Response(
+#                 {
+#                     "detail": "Action OTP sent.",
+#                     "purpose": purpose,
+#                     "channel_used": "phone",
+#                     "otp_signature": sig,
+#                 }
+#             )
 
-        delivery = ActionOTPService.send_with_fallback(
-            phone_number=phone_num,
-            email=email_addr,
-            purpose=purpose,
-        )
-        return Response(
-            {
-                "detail": "Action OTP sent.",
-                "purpose": delivery["purpose"],
-                "channel_used": delivery["channel_used"],
-                "fallback": delivery["fallback"],
-                "otp_signature": delivery["signature"],
-            }
-        )
+#         delivery = ActionOTPService.send_with_fallback(
+#             phone_number=phone_num,
+#             email=email_addr,
+#             purpose=purpose,
+#         )
+#         return Response(
+#             {
+#                 "detail": "Action OTP sent.",
+#                 "purpose": delivery["purpose"],
+#                 "channel_used": delivery["channel_used"],
+#                 "fallback": delivery["fallback"],
+#                 "otp_signature": delivery["signature"],
+#             }
+#         )
