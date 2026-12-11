@@ -86,6 +86,14 @@ class RegisterBAdmin(GenericAPIView):
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
         normalized_email = str(vd["email"]).strip().lower()
+        from accounts.services.penalties import check_identity_banned
+
+        if check_identity_banned(phone=str(identifier), email=normalized_email):
+            return Response(
+                {"error": "This phone number or email is restricted from registering."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         try:
             with transaction.atomic():
                 user, is_new = User.objects.get_or_create(

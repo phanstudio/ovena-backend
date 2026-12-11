@@ -97,6 +97,14 @@ class VerifyPhoneOTPMixin(VerifyOtpMixin):
         return vd[self.unidentified_id_lookup]
 
     def send_response(self, identifier):
+        from accounts.services.penalties import check_identity_banned
+
+        if check_identity_banned(phone=str(identifier)):
+            return Response(
+                {"error": "This phone number is restricted from accessing the platform."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         user, _created = User.objects.get_or_create(
             phone_number=identifier,
             defaults={"phone_number": identifier}

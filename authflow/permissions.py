@@ -8,7 +8,11 @@ from accounts.services.roles import (
     PROFILE_APP_ADMIN,
 )
 from .subscritpion import get_all_features
-from accounts.services.suspensions import is_suspended
+from accounts.services.suspensions import (
+    is_suspended,
+    resolve_business_id_for_user,
+    verify_jwt_penalty_state,
+)
 
 
 class NeedsApprovalPermission(permissions.BasePermission):
@@ -51,18 +55,87 @@ class IsNotSuspended(permissions.BasePermission):
         if not user or not user.is_authenticated:
             return False
 
-        if request.auth and hasattr(request.auth, "get") and "suspended" in request.auth:
-            if request.auth.get("suspended") is True:
-                return False
+        auth = request.auth if (request.auth and hasattr(request.auth, "get")) else None
+
+        # Backward compatibility: legacy/mock tokens with explicit suspended=True and no structured penalty dict
+        if auth is not None and "penalty" not in auth and auth.get("suspended") is True:
+            self.message = "Your account has been suspended."
+            return False
+
+        active_profile = (auth.get("active_profile") if auth else None) or getattr(
+            request, "active_profile", None
+        )
+        business_id = auth.get("business_id") if auth else None
+        if business_id is None:
+            business_id = resolve_business_id_for_user(user, active_profile)
+
+        state, needs_refresh = verify_jwt_penalty_state(
+            auth,
+            user.id,
+            role=active_profile,
+            business_id=business_id,
+        )
+        request.penalty_state = state
+        request.needs_token_refresh = needs_refresh
+
+        if state.get("suspended"):
+            scope = state.get("scope") or "account"
+            level = state.get("level") or "suspended"
+            expires_at = state.get("expires_at")
+            if expires_at:
+                self.message = (
+                    f"Your {scope} access has a {level} suspension until {expires_at}. "
+                    "You may submit an appeal."
+                )
+            else:
+                self.message = (
+                    f"Your {scope} access has a {level} suspension. "
+                    "You may submit an appeal."
+                )
+            return False
+
+        return True
+
+
+class HasNoRestriction(permissions.BasePermission):
+    """
+    Granular restriction guard. Set `required_unrestricted = ["no_orders"]`
+    on a view to block only users carrying that restriction (or `full_lock`).
+    """
+
+    message = "This action is restricted on your account."
+
+    def has_permission(self, request, view):
+        user = request.user
+        if not user or not user.is_authenticated:
+            return False
+
+        required = getattr(view, "required_unrestricted", None) or []
+        if not required:
             return True
 
-        active_profile = None
-        if request.auth and hasattr(request.auth, "get"):
-            active_profile = request.auth.get("active_profile")
-        if not active_profile:
-            active_profile = getattr(request, "active_profile", None)
+        state = getattr(request, "penalty_state", None)
+        if state is None:
+            auth = request.auth if (request.auth and hasattr(request.auth, "get")) else None
+            active_profile = (auth.get("active_profile") if auth else None) or getattr(
+                request, "active_profile", None
+            )
+            business_id = (auth.get("business_id") if auth else None) or resolve_business_id_for_user(
+                user, active_profile
+            )
+            state, needs_refresh = verify_jwt_penalty_state(
+                auth, user.id, role=active_profile, business_id=business_id
+            )
+            request.penalty_state = state
+            request.needs_token_refresh = needs_refresh
 
-        return not is_suspended(user.id, role=active_profile)
+        restrictions = set(state.get("restrictions") or [])
+        if "full_lock" in restrictions:
+            return False
+        for r in required:
+            if r in restrictions:
+                return False
+        return True
 
 
 

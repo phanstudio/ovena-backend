@@ -25,7 +25,7 @@ from business_api.serializers import InS, OpS
 
 from authflow.services import OTPManager, OTPInvalidError
 from authflow.authentication import CustomBAdminAuth, CustomBusinessAgentsAuth, CustomBStaffAuth
-from authflow.permissions import IsBusinessAdmin, IsBusinessAgent, IsBusinessStaff, HasFeature
+from authflow.permissions import IsBusinessAdmin, IsBusinessAgent, IsBusinessStaff, HasFeature, IsNotSuspended
 from authflow.features import ON_BANNER, ON_CAROUSEL
 
 from payments.idempotency import (
@@ -166,7 +166,7 @@ def decode_dict(data: bytes) -> dict:
 
 class AbstractBuStAdBranchView(GenericAPIView, ABC):
     authentication_classes = [CustomBusinessAgentsAuth]
-    permission_classes = [IsBusinessAgent]
+    permission_classes = [IsBusinessAgent, IsNotSuspended]
 
     branch = None
 
@@ -188,7 +188,7 @@ class businessLimitOffsetPagination(LimitOffsetPagination):
 
 class BaseBuisAdminAPIView(GenericAPIView):
     authentication_classes = [CustomBAdminAuth]
-    permission_classes = [IsBusinessAdmin]
+    permission_classes = [IsBusinessAdmin, IsNotSuspended]
 
     def get_buisnessadmn(self, request) -> BusinessAdmin:
         try:
@@ -199,7 +199,7 @@ class BaseBuisAdminAPIView(GenericAPIView):
 
 class BaseBusiStaffAPIView(GenericAPIView):
     authentication_classes = [CustomBStaffAuth]
-    permission_classes = [IsBusinessStaff]
+    permission_classes = [IsBusinessStaff, IsNotSuspended]
 
     def get_business_staff(self, request) -> PrimaryAgent:
         try:

@@ -175,11 +175,24 @@ class BusinessWithdrawalEvaluator(WithdrawalEligibilityEvaluator):
             # fail open here and tighten once onboarding is enforced.
             return True
 
+    def _check_not_withdrawal_restricted(self) -> bool:
+        from accounts.services.suspensions import is_restricted, resolve_business_id_for_user
+        from accounts.services.profiles import PROFILE_BUSINESS_ADMIN
+
+        biz_id = resolve_business_id_for_user(self.user, PROFILE_BUSINESS_ADMIN)
+        return not is_restricted(
+            self.user.id,
+            role=PROFILE_BUSINESS_ADMIN,
+            restriction="no_withdrawals",
+            business_id=biz_id,
+        )
+
     def evaluate(self) -> WithdrawalDecision:
         decision = super().evaluate()
 
         extra = {
             "kyc_complete": self._check_kyc_complete(),
+            "not_withdrawal_restricted": self._check_not_withdrawal_restricted(),
         }
 
         merged_checks = {**decision.checks, **extra}
@@ -212,12 +225,18 @@ class DriverWithdrawalEvaluator(WithdrawalEligibilityEvaluator):
 
     def _check_driver_active(self) -> bool:
         """
-        Guard: don't allow withdrawal if driver profile is suspended.
-        Extend this as driver lifecycle states expand.
+        Guard: don't allow withdrawal if driver has a withdrawal restriction
+        (e.g. fraud/permanent/account-wide ban).
         """
         try:
-            profile = self.user.driver_profile
-            return not getattr(profile, "suspended", False)
+            from accounts.services.suspensions import is_restricted
+            from accounts.services.profiles import PROFILE_DRIVER
+
+            return not is_restricted(
+                self.user.id,
+                role=PROFILE_DRIVER,
+                restriction="no_withdrawals",
+            )
         except Exception:
             return True
 
@@ -302,11 +321,22 @@ class CustomerWithdrawalEvaluator(WithdrawalEligibilityEvaluator):
         is_active, _ = is_security_cooldown_active(self.user)
         return not is_active
 
+    def _check_not_withdrawal_restricted(self) -> bool:
+        from accounts.services.suspensions import is_restricted
+        from accounts.services.profiles import PROFILE_CUSTOMER
+
+        return not is_restricted(
+            self.user.id,
+            role=PROFILE_CUSTOMER,
+            restriction="no_withdrawals",
+        )
+
     def evaluate(self) -> WithdrawalDecision:
         decision = super().evaluate()
         extra = {
             "has_transaction_pin": self._check_has_transaction_pin(),
             "security_cooldown_ok": self._check_security_cooldown(),
+            "not_withdrawal_restricted": self._check_not_withdrawal_restricted(),
         }
         merged_checks = {**decision.checks, **extra}
         return WithdrawalDecision(

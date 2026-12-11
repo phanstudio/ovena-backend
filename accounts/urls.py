@@ -10,6 +10,7 @@ from .views import (
 from .views import driver_reg_views
 from .views import business_reg_views
 from .views import security_views
+from .views import penalty_views
 from image.views import BatchGenerateBusinessURLView
 
 token_urls = [
@@ -94,4 +95,8 @@ urlpatterns = [
     path("customer/pin/change/", security_views.CustomerChangePinView.as_view(), name="customer-pin-change"),
     path("customer/pin/reset/request/", security_views.CustomerResetPinRequestView.as_view(), name="customer-pin-reset-request"),
     path("customer/pin/reset/confirm/", security_views.CustomerResetPinConfirmView.as_view(), name="customer-pin-reset-confirm"),
+
+    # ── Penalties & Appeals (accessible even when suspended) ────────
+    path("penalties/me/", penalty_views.MyPenaltyStatusView.as_view(), name="my-penalty-status"),
+    path("appeals/me/", penalty_views.MyAppealsView.as_view(), name="my-appeals"),
 ]

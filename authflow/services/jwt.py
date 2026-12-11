@@ -18,7 +18,11 @@ from accounts.services.profiles import (
     normalize_profile_type,
     get_default_profile_for_user,
 )
-from accounts.services.suspensions import is_suspended
+from accounts.services.suspensions import (
+    build_jwt_penalty_claim,
+    is_suspended,
+    resolve_business_id_for_user,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -69,15 +73,32 @@ def build_jwt_claims(
         resolved_profile = None
     normalized_profile = normalize_profile_type(resolved_profile)
 
-    suspended = is_suspended(user.id, role=normalized_profile) if user and user.id else False
+    business_id = resolve_business_id_for_user(user, normalized_profile) if user and user.id else None
+    penalty_claim = (
+        build_jwt_penalty_claim(user, role=normalized_profile, business_id=business_id)
+        if user and user.id
+        else {
+            "v": 1,
+            "status": "clear",
+            "level": None,
+            "scope": None,
+            "expires_at": None,
+            "strikes": 0,
+            "restrictions": [],
+            "can_appeal": False,
+        }
+    )
+    suspended = penalty_claim.get("status") == "suspended"
     approved = compute_is_approved(user, normalized_profile)
 
     return {
         "active_profile": normalized_profile,
+        "business_id": business_id,
         "plan_id": plan_id or None,
         "is_approved": approved,
         "is_active": bool(getattr(user, "is_active", True)),
         "suspended": suspended,
+        "penalty": penalty_claim,
     }
 
 

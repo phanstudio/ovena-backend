@@ -236,26 +236,71 @@ class AdminDriverStatusView(BaseAppAdminAPIView, _AppAdminRoleGuardMixin):
 
         vd = self.validate_serializer(request.data)
         action = vd["action"]
+        reason = vd.get("reason", "")
         user = driver.user
 
+        from accounts.models import Suspension
+        from accounts.services.penalties import lift_suspension, suspend_target
+        from accounts.services.profiles import PROFILE_DRIVER
+
+        suspension_id = None
         if action == "approve":
             user.is_approved = True
             user.is_active = True
+            user.save(update_fields=["is_active", "is_approved"])
+            for susp in Suspension.objects.filter(
+                user=user,
+                scope=Suspension.SCOPE_PROFILE,
+                role=PROFILE_DRIVER,
+                lifted_at__isnull=True,
+            ):
+                lift_suspension(
+                    suspension=susp,
+                    lifted_by=request.user,
+                    reason=reason or "Driver approved by admin",
+                )
         elif action in {"suspend", "block"}:
-            user.is_active = False
-            driver.is_online = False
-            driver.is_available = False
-            driver.save(update_fields=["is_online", "is_available"])
+            # Profile-scoped suspension so other profiles on the same User are NOT affected
+            level = (
+                Suspension.LEVEL_PERMANENT
+                if action == "block"
+                else Suspension.LEVEL_TEMPORARY
+            )
+            susp = suspend_target(
+                scope=Suspension.SCOPE_PROFILE,
+                user=user,
+                role=PROFILE_DRIVER,
+                level=level,
+                reason=reason or f"Driver {action}ed by admin",
+                issued_by=request.user,
+            )
+            suspension_id = susp.id
         elif action == "activate":
-            user.is_active = True
+            if not user.is_active:
+                user.is_active = True
+                user.save(update_fields=["is_active"])
+            for susp in Suspension.objects.filter(
+                user=user,
+                scope=Suspension.SCOPE_PROFILE,
+                role=PROFILE_DRIVER,
+                lifted_at__isnull=True,
+            ):
+                lift_suspension(
+                    suspension=susp,
+                    lifted_by=request.user,
+                    reason=reason or "Driver reactivated by admin",
+                )
 
-        user.save(update_fields=["is_active", "is_approved"])
+        from accounts.services.suspensions import is_suspended
+
         return Response({
             "detail": f"Driver action '{action}' applied successfully",
             "driver_id": driver.id,
             "is_active": user.is_active,
             "is_approved": user.is_approved,
-            "reason": vd.get("reason", ""),
+            "suspended": is_suspended(user.id, role=PROFILE_DRIVER),
+            "suspension_id": suspension_id,
+            "reason": reason,
         })
 
 

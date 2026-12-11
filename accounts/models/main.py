@@ -29,6 +29,7 @@ class Business(RatingModelMixin, models.Model):
     business_logo = models.ImageField(upload_to="business/logos/", null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     onboarding_complete = models.BooleanField(default=False) # if this is not true then the resturant doesn't get shown
+    penalty_version = models.PositiveIntegerField(default=1)
 
     def __str__(self):
         return self.business_name
@@ -139,6 +140,7 @@ class User(AbstractBaseUser, PermissionsMixin):
     is_staff = models.BooleanField(default=False)
     # for just drivers for now might change it
     is_approved = models.BooleanField(default=False) # change back to false
+    penalty_version = models.PositiveIntegerField(default=1)
 
     objects = UserManager()
 

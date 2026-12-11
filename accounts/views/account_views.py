@@ -370,6 +370,17 @@ class RegisterCustomer(GenericAPIView):
     serializer_class = CreateCustomerSerializer
 
     def post(self, request):
+        from accounts.services.penalties import check_identity_banned
+
+        if check_identity_banned(
+            phone=str(request.user.phone_number) if request.user.phone_number else None,
+            email=request.data.get("email") or request.user.email,
+        ):
+            return Response(
+                {"error": "This account or identity is restricted from registering."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         serializer = self.get_serializer(
             data=request.data, context={"user": request.user, "request": request}
         )
