@@ -241,6 +241,14 @@ class OnboardingPhase1View(GenericAPIView):
         normalized_email = str(raw_email).strip().lower() if raw_email else None
         raw_phone = request.data.get("phone_number")
 
+        from accounts.services.penalties import check_identity_banned
+
+        if check_identity_banned(phone=str(raw_phone) if raw_phone else None, email=normalized_email):
+            return Response(
+                {"error": "This phone number or email is restricted from onboarding."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         email_user = (
             User.objects.filter(email__iexact=normalized_email).first()
             if normalized_email

@@ -95,14 +95,41 @@ class AdminBusinessStatusView(BaseAppAdminAPIView, _AppAdminRoleGuardMixin):
 
         vd = self.validate_serializer(request.data)
         action = vd["action"]
+        reason = vd.get("reason", "")
 
+        from accounts.models import Suspension
+        from accounts.services.penalties import lift_suspension, suspend_target
+
+        suspension_id = None
         if action == "approve":
             business.onboarding_complete = True
             business.save(update_fields=["onboarding_complete"])
             Branch.objects.filter(business=business).update(is_active=True, is_accepting_orders=True)
-        elif action in {"suspend", "hide"}:
+        elif action == "suspend":
+            susp = suspend_target(
+                scope=Suspension.SCOPE_BUSINESS,
+                business=business,
+                level=Suspension.LEVEL_TEMPORARY,
+                reason=reason or "Business suspended by admin",
+                issued_by=request.user,
+            )
+            suspension_id = susp.id
+        elif action == "hide":
             Branch.objects.filter(business=business).update(is_active=False, is_accepting_orders=False)
-        elif action in {"activate", "unhide"}:
+        elif action == "activate":
+            for susp in Suspension.objects.filter(
+                business=business,
+                scope=Suspension.SCOPE_BUSINESS,
+                lifted_at__isnull=True,
+            ):
+                lift_suspension(
+                    suspension=susp,
+                    lifted_by=request.user,
+                    reason=reason or "Business reactivated by admin",
+                    reactivate_branches=True,
+                )
+            Branch.objects.filter(business=business).update(is_active=True, is_accepting_orders=True)
+        elif action == "unhide":
             Branch.objects.filter(business=business).update(is_active=True, is_accepting_orders=True)
         elif action == "feature":
             PlatformConfig.objects.update_or_create(
@@ -117,7 +144,8 @@ class AdminBusinessStatusView(BaseAppAdminAPIView, _AppAdminRoleGuardMixin):
             "business_id": business.id,
             "business_name": business.business_name,
             "onboarding_complete": business.onboarding_complete,
-            "reason": vd.get("reason", ""),
+            "suspension_id": suspension_id,
+            "reason": reason,
         })
 
 

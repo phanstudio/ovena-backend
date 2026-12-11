@@ -4,13 +4,9 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.pagination import LimitOffsetPagination
 from rest_framework.response import Response
-from rest_framework.generics import GenericAPIView
-from rest_framework.exceptions import NotFound
 from drf_spectacular.utils import extend_schema # type: ignore
 
-from accounts.models import DriverAvailability, DriverProfile
-from authflow.authentication import CustomDriverAuth
-from authflow.permissions import IsDriver, IsNotSuspended
+from accounts.models import DriverAvailability
 from driver_api.serializers import (
     AnalysisPerformanceQuerySerializer,
     DriverAvailabilityUpdateSerializer,
@@ -35,17 +31,7 @@ from payments.models import LedgerEntry, Withdrawal
 from support_center.services import get_driver_open_ticket_count
 from authflow.services.phone_number import get_phone_number
 from notifications.services import get_unread_count
-
-
-class BaseDriverAPIView(GenericAPIView):
-    authentication_classes = [CustomDriverAuth]
-    permission_classes = [IsDriver, IsNotSuspended]
-
-    def get_driver(self, request) -> DriverProfile:
-        try:
-            return request.user.driver_profile
-        except DriverProfile.DoesNotExist:
-            raise NotFound("Driver profile not found")
+from common.views import BaseDriverAPIView
 
 
 class DriverLimitOffsetPagination(LimitOffsetPagination):

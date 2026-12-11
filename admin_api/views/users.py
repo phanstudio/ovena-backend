@@ -105,15 +105,41 @@ class AdminUserStatusView(BaseAppAdminAPIView, _AppAdminRoleGuardMixin):
             raise NotFound("User not found")
 
         vd = self.validate_serializer(request.data)
+        reason = vd.get("reason", "")
         user.is_active = vd["is_active"]
         user.save(update_fields=["is_active"])
+
+        from accounts.models import Suspension
+        from accounts.services.penalties import lift_suspension, suspend_target
+
+        suspension_id = None
+        if not user.is_active:
+            susp = suspend_target(
+                scope=Suspension.SCOPE_ACCOUNT,
+                user=user,
+                level=Suspension.LEVEL_PERMANENT,
+                reason=reason or "Account deactivated by admin",
+                issued_by=request.user,
+                revoke_tokens=True,
+            )
+            suspension_id = susp.id
+        else:
+            for susp in Suspension.objects.filter(
+                user=user, scope=Suspension.SCOPE_ACCOUNT, lifted_at__isnull=True
+            ):
+                lift_suspension(
+                    suspension=susp,
+                    lifted_by=request.user,
+                    reason=reason or "Account reactivated by admin",
+                )
 
         status_text = "active" if user.is_active else "suspended"
         return Response({
             "detail": f"User account has been {status_text}",
             "user_id": user.id,
             "is_active": user.is_active,
-            "reason": vd.get("reason", ""),
+            "suspension_id": suspension_id,
+            "reason": reason,
         })
 
 

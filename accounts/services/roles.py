@@ -20,7 +20,16 @@ LEGACY_ROLE_ALIASES = {
 def _normalize_role(role: str | None) -> str | None:
     if not role:
         return None
-    return LEGACY_ROLE_ALIASES.get(role, role)
+    if role in LEGACY_ROLE_ALIASES:
+        from common.utils.deprecation import emit_deprecation_warning
+
+        emit_deprecation_warning(
+            f"role='{role}'",
+            f"Use canonical '{LEGACY_ROLE_ALIASES[role]}' instead.",
+            remove_after="2027-01-01",
+        )
+        return LEGACY_ROLE_ALIASES[role]
+    return role
 
 
 def get_user_roles(user) -> Set[str]:
@@ -67,7 +76,14 @@ def has_role(request, role: str) -> bool:
         active_profile = getattr(request.user, "active_profile", None)
 
     if not active_profile and hasattr(request, "user"):
-        # Backward compatibility fallback to DB / profile cache
+        # Deprecated fallback when request has no active_profile (e.g. force_authenticate in unit tests)
+        from common.utils.deprecation import emit_deprecation_warning
+
+        emit_deprecation_warning(
+            "has_role(DB fallback)",
+            "Authenticate with a locked active_profile JWT instead of relying on DB fallback.",
+            remove_after="2027-01-01",
+        )
         return has_profile(request.user, normalized_target)
 
     return _normalize_role(active_profile) == normalized_target

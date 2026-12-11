@@ -63,6 +63,16 @@ urlpatterns = [
     path("withdrawals/batch/execute/", views.AdminWithdrawalBatchExecuteView.as_view(), name="admin-withdrawals-batch-execute"),
     path("withdrawals/reconcile/", views.AdminWithdrawalReconcileView.as_view(), name="admin-withdrawals-reconcile"),
 
+    # penalties, suspensions, multi-account identity bans & appeals
+    path("penalties/", views.AdminPenaltyListCreateView.as_view(), name="admin-penalties"),
+    path("penalties/<int:penalty_id>/void/", views.AdminPenaltyVoidView.as_view(), name="admin-penalty-void"),
+    path("suspensions/", views.AdminSuspensionListCreateView.as_view(), name="admin-suspensions"),
+    path("suspensions/<int:suspension_id>/lift/", views.AdminSuspensionLiftView.as_view(), name="admin-suspension-lift"),
+    path("identity-bans/", views.AdminIdentityBanListCreateView.as_view(), name="admin-identity-bans"),
+    path("identity-bans/<int:cluster_id>/lift/", views.AdminIdentityBanLiftView.as_view(), name="admin-identity-ban-lift"),
+    path("appeals/", views.AdminAppealListView.as_view(), name="admin-appeals"),
+    path("appeals/<int:appeal_id>/review/", views.AdminAppealReviewView.as_view(), name="admin-appeal-review"),
+
     # notifications
     path("notifications/", views.AdminNotificationListView.as_view(), name="admin-notifications"),
     path("notifications/send/", views.AdminSendNotificationView.as_view(), name="admin-notifications-send"),

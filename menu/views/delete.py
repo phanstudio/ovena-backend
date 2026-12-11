@@ -1,15 +1,11 @@
-from rest_framework.generics import GenericAPIView
 from rest_framework.response import Response
 from django.db import transaction
 from django.db.models import Q, Count
 from accounts.models import BusinessAdmin
-from django.shortcuts import get_object_or_404
 from menu.models import (
     Menu, MenuCategory, MenuItem, VariantGroup, VariantOption,
     MenuItemAddon, BaseItem
 )
-from authflow.permissions import IsBusinessAdmin
-from authflow.authentication import CustomBAdminAuth
 from drf_spectacular.utils import extend_schema
 import menu.serializers.input_ser.delete as delete_selerizers
 from image.services import S3StorageService
@@ -18,6 +14,7 @@ from image.sync import (
     remove_assets_for_keys_or_urls,
     suppress_image_signals,
 )
+from common.views import BaseBusinessAdminAPIView
 
 
 def get_user_business(buisness_admin: BusinessAdmin):
@@ -87,18 +84,7 @@ def _cleanup_orphaned_base_items(business, base_item_ids: list, *, collected_url
     return deleted_base_ids
 
 
-class BaseBuisAdminAPIView(GenericAPIView):
-    authentication_classes = [CustomBAdminAuth]
-    permission_classes = [IsBusinessAdmin]
-
-    def get_buisnessadmn(self, request) -> BusinessAdmin:
-        try:
-            return request.user.business_admin
-        except BusinessAdmin.DoesNotExist:
-            return get_object_or_404(BusinessAdmin, user=request.user)
-
-
-class BulkDeleteMenuView(BaseBuisAdminAPIView):
+class BulkDeleteMenuView(BaseBusinessAdminAPIView):
     """
     Bulk-delete any combination of Menus, MenuCategories, MenuItems, and MenuItemAddons
     in a single atomic transaction. After all deletions, orphaned BaseItems are
@@ -252,7 +238,7 @@ class BulkDeleteMenuView(BaseBuisAdminAPIView):
         }, status=200)
 
 
-class BulkDeleteMenuImagesView(BaseBuisAdminAPIView):
+class BulkDeleteMenuImagesView(BaseBusinessAdminAPIView):
     """
     Bulk-delete any combination of Menus, MenuCategories, MenuItems, and MenuItemAddons
     in a single atomic transaction. After all deletions, orphaned BaseItems are

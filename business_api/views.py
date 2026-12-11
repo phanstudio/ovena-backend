@@ -24,8 +24,9 @@ from accounts.serializers import InS as acInS
 from business_api.serializers import InS, OpS
 
 from authflow.services import OTPManager, OTPInvalidError
+from common.otp import OTPPurpose
 from authflow.authentication import CustomBAdminAuth, CustomBusinessAgentsAuth, CustomBStaffAuth
-from authflow.permissions import IsBusinessAdmin, IsBusinessAgent, IsBusinessStaff, HasFeature
+from authflow.permissions import IsBusinessAdmin, IsBusinessAgent, IsBusinessStaff, HasFeature, IsNotSuspended
 from authflow.features import ON_BANNER, ON_CAROUSEL
 
 from payments.idempotency import (
@@ -164,55 +165,27 @@ def decode_dict(data: bytes) -> dict:
     return msgpack.unpackb(unpacked, raw=False)
 
 
-class AbstractBuStAdBranchView(GenericAPIView, ABC):
-    authentication_classes = [CustomBusinessAgentsAuth]
-    permission_classes = [IsBusinessAgent]
+from common.views import (
+    BaseBusinessAdminAPIView,
+    BaseBusinessAgentBranchAPIView,
+    BaseBusinessStaffAPIView,
+    StandardLimitOffsetPagination,
+)
 
-    branch = None
-
-    def initial(self, request, *args, **kwargs):
-        super().initial(request, *args, **kwargs)
-
-        branch_id = kwargs.get("branch_id")
-
-        try:
-            self.branch = _resolve_branch(request, branch_id)
-        except PermissionDenied as e:
-            raise PermissionDenied(str(e))
-
-
-class businessLimitOffsetPagination(LimitOffsetPagination):
-    default_limit = 20
-    max_limit = 100
-
-
-class BaseBuisAdminAPIView(GenericAPIView):
-    authentication_classes = [CustomBAdminAuth]
-    permission_classes = [IsBusinessAdmin]
-
-    def get_buisnessadmn(self, request) -> BusinessAdmin:
-        try:
-            return request.user.business_admin
-        except BusinessAdmin.DoesNotExist:
-            raise NotFound("Business admin profile not found")
-
-
-class BaseBusiStaffAPIView(GenericAPIView):
-    authentication_classes = [CustomBStaffAuth]
-    permission_classes = [IsBusinessStaff]
-
-    def get_business_staff(self, request) -> PrimaryAgent:
-        try:
-            return request.user.primary_agent
-        except BusinessAdmin.DoesNotExist:
-            return get_object_or_404(PrimaryAgent, user=request.user)
+# Backward-compatible aliases for legacy misspelled names
+AbstractBuStAdBranchView = BaseBusinessAgentBranchAPIView
+businessLimitOffsetPagination = StandardLimitOffsetPagination
+BaseBuisAdminAPIView = BaseBusinessAdminAPIView
+BaseBusiStaffAPIView = BaseBusinessStaffAPIView
 
 
 class SendVerifyView(BaseBuisAdminAPIView):
+    otp_purpose = OTPPurpose.BUSINESS_ACTION
+
     def send(self, vd, identifier, channel: str = "phone"):
         data = encode_dict(vd)
-        code = OTPManager.send_blank(data)
-        OTPManager.send_code(channel, identifier, code)
+        code = OTPManager.send_blank(data, purpose=self.otp_purpose)
+        OTPManager.send_code(channel, identifier, code, purpose=self.otp_purpose)
         return code
 
 
@@ -429,7 +402,9 @@ class BuisnessAdminUpdateReceiverView(BaseBuisAdminAPIView):
         vd = serializer.validated_data
 
         try:
-            identifier = OTPManager.verify(otp_code=vd["otp_code"])
+            identifier = OTPManager.verify(
+                otp_code=vd["otp_code"], purpose=OTPPurpose.BUSINESS_ACTION
+            )
             vaild_data = decode_dict(identifier)
         except OTPInvalidError as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
@@ -687,7 +662,9 @@ class RestaurantPaymentReceiverView(BaseBuisAdminAPIView):
         vd = serializer.validated_data
 
         try:
-            identifier = OTPManager.verify(otp_code=vd["otp_code"])
+            identifier = OTPManager.verify(
+                otp_code=vd["otp_code"], purpose=OTPPurpose.BUSINESS_ACTION
+            )
             vaild_data = decode_dict(identifier)
         except OTPInvalidError as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)

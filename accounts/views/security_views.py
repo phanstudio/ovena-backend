@@ -7,6 +7,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from authflow.services import OTPManager, OTPInvalidError
+from common.otp import OTPPurpose
 from common.otp.service import MultiChannelOTPService
 from payments.models import UserAccount
 from accounts.services.security_guards import (
@@ -71,7 +72,11 @@ def verify_actor_intent(user, request) -> tuple[bool, Response | None]:
     if not auth_otp:
         channel = "email" if user.email else "phone"
         try:
-            OTPManager.send(channel=channel, identifier=current_identifier)
+            OTPManager.send(
+                channel=channel,
+                identifier=current_identifier,
+                purpose=OTPPurpose.ACTOR_INTENT,
+            )
         except Exception as exc:
             return False, Response({"error": f"Failed to send authorization code: {str(exc)}"}, status=status.HTTP_400_BAD_REQUEST)
         return False, Response(
@@ -83,7 +88,9 @@ def verify_actor_intent(user, request) -> tuple[bool, Response | None]:
         )
 
     try:
-        verified_id = OTPManager.verify(otp_code=auth_otp)
+        verified_id = OTPManager.verify(
+            otp_code=auth_otp, purpose=OTPPurpose.ACTOR_INTENT
+        )
         if str(verified_id).strip().lower() != str(current_identifier).strip().lower():
             return False, Response({"error": "Authorization code does not match registered account."}, status=status.HTTP_400_BAD_REQUEST)
     except OTPInvalidError as e:
@@ -120,7 +127,11 @@ class RequestChangePhoneView(APIView):
             return Response({"error": "This phone number is already registered to another account."}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
-            OTPManager.send(channel="phone", identifier=new_phone)
+            OTPManager.send(
+                channel="phone",
+                identifier=new_phone,
+                purpose=OTPPurpose.CHANGE_PHONE,
+            )
         except Exception as e:
             return Response({"error": f"Failed to send verification code: {str(e)}"}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -158,7 +169,9 @@ class ConfirmChangePhoneView(APIView):
                 )
 
         try:
-            verified_id = OTPManager.verify(otp_code=otp_code)
+            verified_id = OTPManager.verify(
+                otp_code=otp_code, purpose=OTPPurpose.CHANGE_PHONE
+            )
         except OTPInvalidError as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -206,7 +219,11 @@ class RequestChangeEmailView(APIView):
             return Response({"error": "This email is already registered to another account."}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
-            OTPManager.send(channel="email", identifier=new_email)
+            OTPManager.send(
+                channel="email",
+                identifier=new_email,
+                purpose=OTPPurpose.CHANGE_EMAIL,
+            )
         except Exception as e:
             return Response({"error": f"Failed to send verification code: {str(e)}"}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -246,7 +263,9 @@ class ConfirmChangeEmailView(APIView):
                 )
 
         try:
-            verified_id = OTPManager.verify(otp_code=otp_code)
+            verified_id = OTPManager.verify(
+                otp_code=otp_code, purpose=OTPPurpose.CHANGE_EMAIL
+            )
         except OTPInvalidError as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -422,6 +441,7 @@ class CustomerResetPinRequestView(APIView):
                 phone_number=phone_num,
                 email=email_addr,
                 prefer_email=prefer_email,
+                purpose=OTPPurpose.PIN_RESET,
             )
         except Exception as e:
             return Response({"error": f"Failed to send reset code: {str(e)}"}, status=status.HTTP_400_BAD_REQUEST)
@@ -463,7 +483,9 @@ class CustomerResetPinConfirmView(APIView):
             return Response({"error": e.detail[0] if isinstance(e.detail, list) else str(e.detail)}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
-            verified_id = OTPManager.verify(otp_code=otp_code)
+            verified_id = OTPManager.verify(
+                otp_code=otp_code, purpose=OTPPurpose.PIN_RESET
+            )
         except OTPInvalidError as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 

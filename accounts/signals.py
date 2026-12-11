@@ -46,22 +46,15 @@ def _sync_business_admin_paystack_recipient(sender, instance: BusinessPayoutAcco
 def check_penalty_threshold(sender, instance, created, **kwargs):
     if not created:
         return  # a strike, once issued, doesn't get re-evaluated on edits
+    if getattr(instance, "_skip_threshold_signal", False):
+        return  # handled atomically inside accounts.services.penalties.issue_penalty
 
-    total_strikes = Penalty.objects.filter(user=instance.user, role=instance.role).count()
+    from accounts.services.penalties import _evaluate_strike_thresholds
+    from accounts.services.suspensions import bump_penalty_version
 
-    if total_strikes == 6:
-        target_level = "permanent"
-    elif total_strikes == 3:
-        target_level = "temporary"
-    else:
-        return
-
-    # idempotency: don't re-suspend if this exact threshold already fired
-    already_actioned = Suspension.objects.filter(
-        user=instance.user, role=instance.role, level=target_level
-    ).exists()
-    if already_actioned:
-        return
-
-    Suspension.objects.create(user=instance.user, role=instance.role, level=target_level)
-    clear_suspension_cache(instance.user_id, instance.role)
+    _evaluate_strike_thresholds(instance.user, instance.role, business=instance.business)
+    bump_penalty_version(
+        user_id=instance.user_id,
+        role=instance.role,
+        business_id=instance.business_id,
+    )

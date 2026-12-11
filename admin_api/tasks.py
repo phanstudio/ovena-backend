@@ -1,10 +1,18 @@
-# from celery import shared_task
-# import logging
-# logger = logging.getLogger(__name__)
+from celery import shared_task
+import logging
 
-# # we need for buisnesses there admins we need for drivers
-# # @shared_task(name='orders.check_if_buissness_passed_all_checks')
-# # def check_if_buissness_passed_all_checks(order_id):
-# #     ...
+logger = logging.getLogger(__name__)
 
-# at the end if all is well set is_approved to true
+
+@shared_task(name="accounts.lift_expired_suspensions")
+def lift_expired_suspensions_task():
+    """
+    Periodic task to auto-lift temporary suspensions whose expires_at has elapsed,
+    bump penalty epochs, and notify users.
+    """
+    from accounts.services.penalties import lift_expired_suspensions
+
+    lifted = lift_expired_suspensions()
+    if lifted:
+        logger.info("Auto-lifted %d expired suspension(s).", lifted)
+    return lifted

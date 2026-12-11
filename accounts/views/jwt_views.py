@@ -4,15 +4,15 @@ from rest_framework.response import Response
 from rest_framework import status
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.exceptions import TokenError
-from rest_framework.permissions import IsAuthenticated
 from accounts.serializers import InS
 from authflow.services.jwt import (
-    issue_jwt_for_user_with_plan,
     issue_jwt_for_user,
     refresh_jwt_tokens,
 )
 from rest_framework_simplejwt.exceptions import AuthenticationFailed
+from django.conf import settings
 from django.contrib.auth import get_user_model
+from common.utils.deprecation import deprecated
 
 User = get_user_model()
 
@@ -66,9 +66,18 @@ class LogoutView(GenericAPIView):
     
         return Response({"message": "Logged out"})
 
-class LogInView(APIView): # can work with password, will be removed
-
+@deprecated(
+    "Developer-only passwordless login endpoint; disabled when DEBUG=False. Use OTP or profile login endpoints.",
+    remove_after="2027-01-01",
+)
+class LogInView(APIView):
     def post(self, request):
+        if not settings.DEBUG:
+            return Response(
+                {"detail": "This endpoint is disabled."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
         phone_number = request.data.get("phone_number")
         email = request.data.get("email")
 

@@ -207,7 +207,7 @@ def process_refund(
 
     if responsible_party in (ResponsibleParty.BUSINESS, ResponsibleParty.DRIVER):
         try:
-            record_sales_penalty(sale)
+            record_sales_penalty(sale, sale.order)
         except Exception as e:
             logger.error(f"Failed to record penalty for sale {sale.id}: {e}")
 

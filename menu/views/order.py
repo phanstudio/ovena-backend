@@ -12,7 +12,7 @@ from accounts.models import User, CustomerProfile
 from authflow.authentication import (
     CustomBStaffAuth,
 )
-from authflow.permissions import IsBusinessStaff
+from authflow.permissions import IsBusinessStaff, IsNotSuspended
 from authflow.services import verify_delivery_phrase, mint_driver_pin
 
 from menu.models import Order, OrderEvent, OrderItem, DriverProfile, OrderStatus
@@ -546,7 +546,7 @@ class CurrentActiveOrderView(BaseCustomerAPIView):
 
 class ResturantOrderView(GenericAPIView):
     authentication_classes = [CustomBStaffAuth]
-    permission_classes = [IsBusinessStaff]
+    permission_classes = [IsBusinessStaff, IsNotSuspended]
     pagination_class = StandardResultsSetPagination
 
     def get_queryset(self):

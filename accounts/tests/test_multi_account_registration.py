@@ -1,6 +1,7 @@
 import pytest
 from unittest.mock import patch
 from django.contrib.auth import get_user_model
+from django.test import override_settings
 from rest_framework.test import APIRequestFactory, force_authenticate
 from rest_framework_simplejwt.tokens import AccessToken
 
@@ -59,6 +60,7 @@ def _driver_phase1_payload(email="driver@example.com", phone="+2348012345678", p
 
 @pytest.mark.django_db
 class TestDriverToCustomerRegistration:
+    @override_settings(OTP_MOCK_SMS=True)
     def test_driver_then_customer_phone_otp_flow(self):
         factory = APIRequestFactory()
 
@@ -346,7 +348,7 @@ class TestOnePasswordPerProfile:
     def test_customer_security_intent_not_polluted_by_driver_password(self, monkeypatch):
         from common.otp.base import OTPManager
 
-        monkeypatch.setattr(OTPManager, "send", lambda channel, identifier: True)
+        monkeypatch.setattr(OTPManager, "send", lambda channel, identifier, **kwargs: "mock-sig")
 
         factory = APIRequestFactory()
         user = User.objects.create(email="custdrv@example.com", phone_number="+2348055556666")

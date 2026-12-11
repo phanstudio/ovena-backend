@@ -17,10 +17,10 @@ User = get_user_model()
 @pytest.mark.django_db
 def test_multichannel_otp_send_with_sms_fallback_to_email():
     """When SMS channel fails, MultiChannelOTPService falls back to email channel."""
-    def fake_send(channel, identifier):
+    def fake_send(channel, identifier, **kwargs):
         if channel == "phone":
             raise OTPDeliveryError("SMS Provider Gateway Timeout")
-        return True
+        return "mock-sig"
 
     with patch.object(OTPManager, "send", side_effect=fake_send) as mock_send:
         result = MultiChannelOTPService.send_with_fallback(
@@ -71,7 +71,7 @@ def test_verify_actor_intent_with_transaction_pin():
 @pytest.mark.django_db
 def test_verify_actor_intent_oauth_user_otp_fallback(monkeypatch):
     """OAuth user with no password and no PIN requires intent verification via OTP."""
-    monkeypatch.setattr(OTPManager, "send", lambda channel, identifier: True)
+    monkeypatch.setattr(OTPManager, "send", lambda channel, identifier, **kwargs: "mock-sig")
 
     factory = APIRequestFactory()
     user = User.objects.create_user(email="oauth_user@test.com")
@@ -91,7 +91,7 @@ def test_verify_actor_intent_oauth_user_otp_fallback(monkeypatch):
 @pytest.mark.django_db
 def test_set_password_view_for_oauth_user(monkeypatch):
     """OAuth user can set initial password using SetPasswordView when verified."""
-    monkeypatch.setattr(OTPManager, "verify", lambda otp_code: "oauth_setpwd@test.com")
+    monkeypatch.setattr(OTPManager, "verify", lambda otp_code, **kwargs: "oauth_setpwd@test.com")
 
     factory = APIRequestFactory()
     user = User.objects.create_user(email="oauth_setpwd@test.com")
@@ -209,7 +209,7 @@ def test_confirm_change_phone_blocks_bypass_of_step_1(monkeypatch):
     from django.core.cache import cache
 
     cache.clear()
-    monkeypatch.setattr(OTPManager, "send", lambda channel, identifier: True)
+    monkeypatch.setattr(OTPManager, "send", lambda channel, identifier, **kwargs: "mock-sig")
     monkeypatch.setattr(OTPManager, "verify", lambda otp_code: "+2348055556666")
 
     factory = APIRequestFactory()

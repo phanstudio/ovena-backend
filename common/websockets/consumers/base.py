@@ -94,14 +94,48 @@ class BaseConsumer(AsyncJsonWebsocketConsumer):
             logger.warning("invalid websocket JSON payload (%s): %s", self.channel_name, exc)
             return None
     
-    async def connect(self):
-        # Fast channel-layer health check before doing any DB work
-        # if not await self._layer_ok():
-        #     await self.close(code=CLOSE_SERVER_ERROR)
-        #     return
+    def _get_control_groups(self) -> list[str]:
+        groups: list[str] = []
+        user = self.scope.get("user")
+        if user and getattr(user, "is_authenticated", False) and getattr(user, "id", None):
+            groups.append(f"user_control_{user.id}")
+            active_profile = self.scope.get("active_profile")
+            if active_profile:
+                groups.append(f"user_control_{user.id}_{active_profile}")
+        business_id = self.scope.get("business_id")
+        if business_id:
+            groups.append(f"business_control_{business_id}")
+        return groups
 
+    async def force_disconnect(self, event):
+        """
+        Handle force-disconnect broadcasts when a user/profile/business is
+        suspended mid-session.
+        """
+        try:
+            await self.send_json(
+                {
+                    "type": "account.suspended",
+                    "reason": event.get("reason", "suspended"),
+                }
+            )
+        except Exception:
+            pass
+        await self.close(code=CLOSE_FORBIDDEN)
+
+    async def connect(self):
+        # Immediately reject suspended tokens before doing consumer DB work
+        if self.scope.get("is_suspended"):
+            await self.close(code=CLOSE_FORBIDDEN)
+            return
+
+        self._control_groups = []
         ok = await self.connect_func()
         if ok:
+            self._control_groups = self._get_control_groups()
+            for group in self._control_groups:
+                await self.channel_layer.group_add(group, self.channel_name)
+
             self._ping_seq        = 0
             self._last_pong_time  = time.time()
             self._heartbeat_task  = asyncio.create_task(self._heartbeat_loop())
@@ -110,6 +144,11 @@ class BaseConsumer(AsyncJsonWebsocketConsumer):
         ...
 
     async def disconnect(self, close_code):
+        for group in getattr(self, "_control_groups", []):
+            try:
+                await self.channel_layer.group_discard(group, self.channel_name)
+            except Exception:
+                pass
         if hasattr(self, "_heartbeat_task"):
             self._heartbeat_task.cancel()
             try:

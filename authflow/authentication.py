@@ -15,6 +15,7 @@ from accounts.services.profiles import (
     resolve_active_profile_type,
     apply_profile_fetches,
 )
+from common.utils.deprecation import deprecated
 
 
 def _prime_profile_cache(user):
@@ -52,6 +53,7 @@ def _prime_profile_cache(user):
         cache[PROFILE_APP_ADMIN] = None
 
 
+@deprecated("Use _prime_profile_cache instead.", remove_after="2027-01-01")
 def _prime_profile_cache_from_prefetch(user):
     """Backward compatibility alias for _prime_profile_cache."""
     _prime_profile_cache(user)
@@ -118,32 +120,43 @@ class CustomJWtAuth(SimpleJWTAuth):
 
         return user
 
+    def authenticate(self, request):
+        result = self.custom_auth(request)
+        if result is None:
+            return None
+        user, token, _active_profile = result
+        return (user, token)
+
     def custom_auth(self, request):
-        result = super().authenticate(request)
-        if result is None:  
+        result = SimpleJWTAuth.authenticate(self, request)
+        if result is None:
             return None
         user, token = result
 
         _prime_profile_cache(user)
 
-        # 1. Read locked active_profile claim directly from token
-        token_profile = token.get("active_profile") if hasattr(token, "get") else None
+        # Reject legacy tokens missing unified JWT claims -> force client sign-out
+        has_active_profile_claim = hasattr(token, "__contains__") and "active_profile" in token
+        has_penalty_claim = hasattr(token, "get") and isinstance(token.get("penalty"), dict)
+        if not has_active_profile_claim or not has_penalty_claim:
+            self.raise_error(
+                "Session expired. Please sign in again.",
+                code="token_legacy_signout",
+            )
+
+        token_profile = token.get("active_profile")
         if token_profile:
             normalized_profile = normalize_profile_type(token_profile)
             # Check of the active profile: verify user actually has this profile in DB / cache
             if not has_profile(user, normalized_profile):
                 self.raise_error(
                     f"User does not possess active profile '{normalized_profile}'",
-                    code="profile_invalid"
+                    code="profile_invalid",
                 )
             active_profile = normalized_profile
         else:
-            # Backward compatibility fallback to DB resolution
-            active_profile = resolve_active_profile_type(
-                request=request,
-                user=user,
-                allowed_types=self.allowed_profile_types(),
-            )
+            # Newly minted pre-registration token (active_profile=None)
+            active_profile = None
 
         allowed = [normalize_profile_type(t) for t in self.allowed_profile_types()]
         if allowed and active_profile not in allowed:

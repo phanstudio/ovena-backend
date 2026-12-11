@@ -1,7 +1,5 @@
-from rest_framework.views import APIView
 from rest_framework.response import Response
-from rest_framework import status
-from rest_framework.generics import GenericAPIView, RetrieveAPIView, ListAPIView
+from rest_framework.generics import RetrieveAPIView, ListAPIView, GenericAPIView
 from django.db import transaction
 from django.db.models import Q
 import logging
@@ -13,17 +11,16 @@ from menu.models import (
     Order
 )
 from menu.pagifications import StandardResultsSetPagination
-
-from accounts.models import User
 from authflow.permissions import IsBusinessAdmin, IsBusinessStaff
 from authflow.authentication import CustomBAdminAuth, CustomBStaffAuth
 from business_api.views import AbstractBuStAdBranchView, BaseBusiStaffAPIView
 from customer_api.serializers import OrderRetrieveSerializer, OrderHistorySerializer
+from common.views import BaseBusinessStaffAPIView as BaseBuisStaffAPIView
 
 logger = logging.getLogger(__name__)
 
 
-class BusinessMenuView(APIView):
+class BusinessMenuView(GenericAPIView):
     authentication_classes = [CustomBAdminAuth]
     permission_classes = [IsBusinessAdmin]
 
@@ -76,7 +73,7 @@ class BusinessStaffMenuView(BusinessMenuView):
 # branch thing;
 # how to test searching
 class SearchMenuItems(
-    APIView
+    GenericAPIView
 ):  # the search should show the restorunt the menu item came from
     def get(self, request):
         query = request.query_params.get("q", "")  # add is active? and is available
@@ -89,30 +86,6 @@ class SearchMenuItems(
 
         serializer = OpS.MenuItemSerializer(items, many=True)
         return Response(serializer.data)
-
-
-class BaseBuisStaffAPIView(GenericAPIView):
-    authentication_classes = [CustomBStaffAuth]
-    permission_classes = [IsBusinessStaff]
-
-    # def get_buisnessadmn(self, request):
-    #     profile = request.user.buisnessadmin
-    #     if not profile:
-    #         profile = get_object_or_404(BusinessAdmin, user=request.user)
-    #     return profile
-
-    def get_branch_staff(self, request):
-        user = request.user
-        branch: Branch = None
-        error = None
-        if isinstance(user, User):
-            branch = user.primary_agent.branch
-        else:
-            error = Response(
-                {"detail": "user is not a resturant employee"},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-        return branch, error
 
 
 # not sure if it wil be this direct sha must likely not be

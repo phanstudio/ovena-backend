@@ -21,6 +21,7 @@ from accounts.models import (
 from admin_api.models import AppAdmin
 from django.db import transaction, IntegrityError
 from authflow.services import verify, OTPInvalidError, OTPManager, verify_phonenumber
+from common.otp import OTPPurpose
 from authflow.services.jwt import issue_jwt_for_user_with_plan
 from authflow.authentication import CustomCustomerAuth, CustomBAdminAuth
 from authflow.permissions import IsBusinessAdmin
@@ -158,7 +159,8 @@ class LinkRequestCreateView(GenericAPIView):
         vd = serializer.validated_data
         user = request.user
         otp = OTPManager.send_blank(
-            f"{get_phone_number(user)};{vd['branch_id']}"
+            f"{get_phone_number(user)};{vd['branch_id']}",
+            purpose=OTPPurpose.STAFF_LINK,
         )  # or id since it can be auto gen
         return Response({"otp": otp})
 
@@ -181,7 +183,9 @@ class LinkApproveView(GenericAPIView):
 
         # 🔐 Step 1: Verify OTP
         try:
-            identifier = OTPManager.verify(otp_code=vd["otp"])
+            identifier = OTPManager.verify(
+                otp_code=vd["otp"], purpose=OTPPurpose.STAFF_LINK
+            )
         except OTPInvalidError as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -370,6 +374,17 @@ class RegisterCustomer(GenericAPIView):
     serializer_class = CreateCustomerSerializer
 
     def post(self, request):
+        from accounts.services.penalties import check_identity_banned
+
+        if check_identity_banned(
+            phone=str(request.user.phone_number) if request.user.phone_number else None,
+            email=request.data.get("email") or request.user.email,
+        ):
+            return Response(
+                {"error": "This account or identity is restricted from registering."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         serializer = self.get_serializer(
             data=request.data, context={"user": request.user, "request": request}
         )
@@ -424,7 +439,7 @@ class AppAdminRequestCreateView(GenericAPIView):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         vd = serializer.validated_data
-        otp = OTPManager.send_blank(f"{vd['role']}")
+        otp = OTPManager.send_blank(f"{vd['role']}", purpose=OTPPurpose.ADMIN_INVITE)
         return Response({"otp": otp})
 
 
@@ -441,9 +456,11 @@ class AppAdminApproveView(GenericAPIView):
         serializer.is_valid(raise_exception=True)
         vd = serializer.validated_data
 
-        # we need a check on this that the code sent is from a proper source and not just anyone sending the role in the otp and creating an admin
+        # Verified strictly against ADMIN_INVITE purpose & HMAC signature
         try:
-            identifier = OTPManager.verify(otp_code=vd["otp"])
+            identifier = OTPManager.verify(
+                otp_code=vd["otp"], purpose=OTPPurpose.ADMIN_INVITE
+            )
         except OTPInvalidError as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -714,7 +731,9 @@ class PasswordResetView(GenericAPIView):
         vd = serializer.validated_data
 
         try:
-            identifier = verify(vd["otp_code"], vd["email"])
+            identifier = verify(
+                vd["otp_code"], vd["email"], purpose=OTPPurpose.PASSWORD_RESET
+            )
         except OTPInvalidError as e:
             return Response({"error": str(e)}, status=400)
         # identifier = vd["phone_number"]
