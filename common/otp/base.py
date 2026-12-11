@@ -1,62 +1,147 @@
-import time
-import string
-import secrets
-import requests
+from __future__ import annotations
 
+import hashlib
+import hmac
+import secrets
+import string
+import time
+
+import requests
 from django.conf import settings
 from django.core.cache import cache
-from django.core.mail import EmailMultiAlternatives
-from django.utils import timezone
-from datetime import timedelta
-from common.mail.services import send_email, send_otp_email
-# from common.mail.template import maling_temp
-from common.phone.services import send_regular_sms, OTP_EXPIRY_MINUTES, send_otp_sms, verify_otp
-from .exceptions import *
+
+from common.mail.services import send_otp_email
+from common.phone.services import (
+    OTP_EXPIRY_MINUTES,
+    send_otp_sms,
+    send_regular_sms,
+    verify_otp,
+)
+from .exceptions import (
+    OTPDeliveryError,
+    OTPError,
+    OTPGenerationError,
+    OTPInvalidError,
+    OTPRateLimitError,
+)
+
+
+class OTPPurpose:
+    """
+    Strict purpose namespaces separating Auth (login/signup) OTPs from
+    transactional / security action OTPs. Codes minted for one purpose
+    are cryptographically signed and namespaced so they can NEVER be
+    verified under another purpose.
+    """
+
+    # Public Auth domain (login / signup)
+    AUTH_LOGIN_SIGNUP = "auth_login_signup"
+
+    # Non-login Action / Security domains
+    PASSWORD_RESET = "password_reset"
+    CHANGE_PHONE = "change_phone"
+    CHANGE_EMAIL = "change_email"
+    PIN_RESET = "pin_reset"
+    ACTOR_INTENT = "actor_intent"
+    BUSINESS_ACTION = "business_action"
+    BANK_CHANGE = "bank_change"
+    ONBOARDING_VERIFY = "onboarding_verify"
+    STAFF_LINK = "staff_link"
+    ADMIN_INVITE = "admin_invite"
+
+    AUTH_PURPOSES = frozenset({AUTH_LOGIN_SIGNUP})
+    ACTION_PURPOSES = frozenset(
+        {
+            PASSWORD_RESET,
+            CHANGE_PHONE,
+            CHANGE_EMAIL,
+            PIN_RESET,
+            ACTOR_INTENT,
+            BUSINESS_ACTION,
+            BANK_CHANGE,
+            ONBOARDING_VERIFY,
+            STAFF_LINK,
+            ADMIN_INVITE,
+        }
+    )
+    ALL_PURPOSES = AUTH_PURPOSES | ACTION_PURPOSES
+
+    @classmethod
+    def normalize(cls, purpose: str | None) -> str:
+        if not purpose:
+            raise ValueError("OTP purpose is required.")
+        p = str(purpose).strip().lower()
+        if p not in cls.ALL_PURPOSES:
+            raise ValueError(
+                f"Unknown OTP purpose '{purpose}'. Allowed: {sorted(cls.ALL_PURPOSES)}"
+            )
+        return p
+
 
 # ─── Helpers ─────────────────────────────────────────────────────────────────
+
 
 def _generate_code(length: int = 6) -> str:
     return "".join(secrets.choice(string.digits) for _ in range(length))
 
 
-def _rate_limit_key(channel: str, identifier: str) -> str:
-    # e.g. otp_rate:email:user@example.com  |  otp_rate:phone:+2348012345678
-    return f"otp_rate:{channel}:{identifier}"
+def _identifier_fingerprint(identifier) -> str:
+    if isinstance(identifier, (bytes, bytearray)):
+        return hashlib.sha256(bytes(identifier)).hexdigest()
+    return str(identifier).strip().lower()
 
 
-def _lookup_key(code: str) -> str:
-    return f"otp_lookup:{code}"
+def _rate_limit_key(purpose: str, channel: str, identifier) -> str:
+    fp = _identifier_fingerprint(identifier)
+    return f"otp_rate:{purpose}:{channel}:{fp}"
+
+
+def _lookup_key(purpose: str, code: str) -> str:
+    return f"otp_lookup:{purpose}:{code}"
+
+
+def _external_lookup_key(purpose: str, pin_id: str) -> str:
+    return f"otp_ext:{purpose}:{pin_id}"
+
+
+def sign_otp_purpose(purpose: str, identifier, token_part: str) -> str:
+    """
+    Generate an HMAC-SHA256 signature binding (purpose, identifier, code/pin_id)
+    using Django's SECRET_KEY so validators cryptographically verify sender purpose.
+    """
+    norm_purpose = OTPPurpose.normalize(purpose)
+    fp = _identifier_fingerprint(identifier)
+    msg = f"{norm_purpose}:{fp}:{token_part}".encode("utf-8")
+    key = str(settings.SECRET_KEY).encode("utf-8")
+    return hmac.new(key, msg, hashlib.sha256).hexdigest()
+
+
+def verify_otp_purpose_signature(
+    signature: str, *, purpose: str, identifier, token_part: str
+) -> bool:
+    if not signature:
+        return False
+    expected = sign_otp_purpose(purpose, identifier, token_part)
+    return hmac.compare_digest(str(signature), expected)
 
 
 # ─── Core OTP Manager ────────────────────────────────────────────────────────
 
+
 class OTPManager:
     """
-    Single, channel-aware OTP system.
+    Purpose-scoped, HMAC-signed, channel-aware OTP system.
 
     Storage strategy
     ----------------
-    All channels use the reverse-lookup pattern:
-        otp_lookup:<code>  →  identifier (email / phone / user_id / etc.)
+    Internal OTPs:
+        otp_lookup:<purpose>:<code>  -> {"identifier": ..., "purpose": ..., "sig": ...}
 
-    Rate limiting is per-channel so a phone flood never affects email quota:
-        otp_rate:<channel>:<identifier>  →  [timestamp, ...]
+    External SMS OTPs (e.g. Termii pin_id):
+        otp_ext:<purpose>:<pin_id>   -> {"identifier": ..., "purpose": ..., "sig": ...}
 
-    Usage
-    -----
-        # Send
-        OTPManager.send(channel="email", identifier="user@example.com")
-        OTPManager.send(channel="phone", identifier="+2348012345678")
-
-        # Verify — returns the stored identifier on success
-        verified = OTPManager.verify(otp_code="482910")
-
-    Errors (all inherit OTPError)
-    -----
-        OTPRateLimitError   - too many sends on this channel
-        OTPGenerationError  - couldn't mint a unique code (very rare)
-        OTPInvalidError     - wrong / expired code
-        OTPDeliveryError    - transport failure (email / SMS)
+    Rate limiting is per-(purpose, channel, identifier), so public auth OTP
+    traffic can never exhaust authenticated security/action OTP quotas.
     """
 
     CHANNELS = ("email", "phone")
@@ -64,84 +149,127 @@ class OTPManager:
     # ── Public API ────────────────────────────────────────────────────────────
 
     @classmethod
-    def send(cls, channel: str, identifier: str) -> None:
+    def send(
+        cls,
+        channel: str,
+        identifier: str,
+        *,
+        purpose: str = OTPPurpose.AUTH_LOGIN_SIGNUP,
+    ) -> str:
         """
-        Rate-limit, generate, store, and deliver an OTP.
-        Raises OTPRateLimitError, OTPGenerationError, or OTPDeliveryError.
+        Rate-limit, generate, sign, store, and deliver an OTP for `purpose`.
+        Returns the purpose HMAC signature so callers may optionally surface it.
         """
         if channel not in cls.CHANNELS:
-            raise ValueError(f"Unknown OTP channel '{channel}'. Choose from {cls.CHANNELS}.")
-
-        cls._enforce_rate_limit(channel, identifier)
-        code = cls._mint_and_store(identifier)
+            raise ValueError(
+                f"Unknown OTP channel '{channel}'. Choose from {cls.CHANNELS}."
+            )
+        norm_purpose = OTPPurpose.normalize(purpose)
+        cls._enforce_rate_limit(norm_purpose, channel, identifier)
+        code, signature = cls._mint_and_store(identifier, purpose=norm_purpose)
 
         if channel == "email":
             cls._deliver_email(identifier, code)
         elif channel == "phone":
             cls._deliver_sms(identifier, code)
-    
+        return signature
+
     @classmethod
-    def send_code(cls, channel: str, identifier: str, code:str) -> None:
+    def send_code(
+        cls,
+        channel: str,
+        identifier: str,
+        code: str,
+        *,
+        purpose: str = OTPPurpose.BUSINESS_ACTION,
+    ) -> None:
         """
-        Rate-limit, generate, store, and deliver an OTP.
-        Raises OTPRateLimitError, OTPGenerationError, or OTPDeliveryError.
+        Deliver an already-minted code (e.g. from `send_blank`) over a channel.
         """
         if channel not in cls.CHANNELS:
-            raise ValueError(f"Unknown OTP channel '{channel}'. Choose from {cls.CHANNELS}.")
-
-        cls._enforce_rate_limit(channel, identifier)
+            raise ValueError(
+                f"Unknown OTP channel '{channel}'. Choose from {cls.CHANNELS}."
+            )
+        norm_purpose = OTPPurpose.normalize(purpose)
+        cls._enforce_rate_limit(norm_purpose, channel, identifier)
 
         if channel == "email":
             cls._deliver_email(identifier, code)
         elif channel == "phone":
             cls._deliver_sms(identifier, code)
-    
-
 
     @staticmethod
-    def send_blank(identifier: str) -> str:
+    def send_blank(
+        identifier,
+        *,
+        purpose: str = OTPPurpose.BUSINESS_ACTION,
+    ) -> str:
         """
-        Rate-limit, generate, store, and deliver an OTP.
-        Raises OTPRateLimitError, OTPGenerationError, or OTPDeliveryError.
+        Mint and store a purpose-signed OTP for an arbitrary payload (e.g. encoded dict bytes)
+        without delivering it yet; caller delivers via `send_code`.
         """
-        OTPManager._enforce_rate_limit("none", identifier)
-        code = OTPManager._mint_and_store(identifier)
+        norm_purpose = OTPPurpose.normalize(purpose)
+        OTPManager._enforce_rate_limit(norm_purpose, "none", identifier)
+        code, _signature = OTPManager._mint_and_store(identifier, purpose=norm_purpose)
         return code
 
-    @staticmethod  
-    def verify(otp_code: str) -> str:
+    @staticmethod
+    def verify(
+        otp_code: str,
+        *,
+        purpose: str = OTPPurpose.AUTH_LOGIN_SIGNUP,
+        expected_signature: str | None = None,
+    ):
         """
-        Verify a code regardless of channel.
-        Only one caller can set the lock
-        Returns the identifier (email / phone / etc.) on success.
-        Raises OTPInvalidError if the code is wrong or expired.
-        Deletes the key on success — one-time use.
+        Verify a code strictly within `purpose` and validate its HMAC purpose signature.
+        Returns the stored identifier (str or bytes) on success.
+        Raises OTPInvalidError if wrong, expired, or issued for a different purpose.
         """
-        key = _lookup_key(otp_code)
+        norm_purpose = OTPPurpose.normalize(purpose)
+        key = _lookup_key(norm_purpose, str(otp_code))
         lock_key = f"{key}:lock"
 
-        # Only one caller can set the lock
         if not cache.add(lock_key, "1", timeout=10):
             raise OTPInvalidError("OTP is invalid or has expired.")
 
-        identifier = cache.get(key)
-        if not identifier:
-            raise OTPInvalidError("OTP is invalid or has expired.")
+        try:
+            payload = cache.get(key)
+            if not payload:
+                raise OTPInvalidError("OTP is invalid or has expired.")
 
-        cache.delete(key)
-        return identifier
-    
+            if not isinstance(payload, dict) or payload.get("purpose") != norm_purpose:
+                raise OTPInvalidError("OTP is invalid for this action.")
+
+            identifier = payload.get("identifier")
+            stored_sig = payload.get("sig", "")
+            if not verify_otp_purpose_signature(
+                stored_sig,
+                purpose=norm_purpose,
+                identifier=identifier,
+                token_part=str(otp_code),
+            ):
+                raise OTPInvalidError("OTP signature verification failed.")
+
+            if expected_signature and not hmac.compare_digest(
+                str(expected_signature), stored_sig
+            ):
+                raise OTPInvalidError("OTP signature mismatch.")
+
+            cache.delete(key)
+            return identifier
+        finally:
+            cache.delete(lock_key)
+
     # ── Rate limiting ─────────────────────────────────────────────────────────
 
     @staticmethod
-    def _enforce_rate_limit(channel: str, identifier: str) -> None:
+    def _enforce_rate_limit(purpose: str, channel: str, identifier) -> None:
         now = int(time.time())
-        key = _rate_limit_key(channel, identifier)
+        key = _rate_limit_key(purpose, channel, identifier)
         window = settings.RATE_LIMIT_WINDOW
         max_sends = settings.MAX_OTP_SENDS
 
         attempts: list[int] = cache.get(key, [])
-        # Slide the window — drop timestamps older than the window
         attempts = [t for t in attempts if now - t < window]
 
         if len(attempts) >= max_sends:
@@ -156,31 +284,19 @@ class OTPManager:
     # ── Code generation & storage ─────────────────────────────────────────────
 
     @staticmethod
-    def _mint_and_store(identifier: str) -> str:
-        """
-        Generate a unique OTP and store it in the reverse-lookup cache.
-        Retries up to 5 times on (astronomically unlikely) key collision.
-        """
+    def _mint_and_store(identifier, *, purpose: str) -> tuple[str, str]:
+        norm_purpose = OTPPurpose.normalize(purpose)
         for _ in range(5):
             code = _generate_code()
-            key = _lookup_key(code)
-            # cache.add is atomic: only sets if key does not exist
-            if cache.add(key, identifier, timeout=settings.OTP_EXPIRY):
-                return code
-        raise OTPGenerationError(
-            "Could not generate a unique OTP after 5 attempts. Please try again."
-        )
-    
-    @staticmethod
-    def _store(key:str, identifier: str) -> str:
-        """
-        Generate a unique OTP and store it in the reverse-lookup cache.
-        Retries up to 5 times on (astronomically unlikely) key collision.
-        """
-        new_key = _lookup_key(key)
-        # cache.add is atomic: only sets if key does not exist
-        if cache.add(new_key, identifier, timeout=settings.OTP_EXPIRY):
-            return new_key
+            key = _lookup_key(norm_purpose, code)
+            sig = sign_otp_purpose(norm_purpose, identifier, code)
+            record = {
+                "identifier": identifier,
+                "purpose": norm_purpose,
+                "sig": sig,
+            }
+            if cache.add(key, record, timeout=settings.OTP_EXPIRY):
+                return code, sig
         raise OTPGenerationError(
             "Could not generate a unique OTP after 5 attempts. Please try again."
         )
@@ -189,11 +305,12 @@ class OTPManager:
 
     @staticmethod
     def _deliver_email(email: str, code: str) -> None:
-
         try:
-            send_otp_email(email, code, round(settings.OTP_EXPIRY/60))
+            send_otp_email(email, code, round(settings.OTP_EXPIRY / 60))
         except Exception as exc:
-            raise OTPDeliveryError(f"Failed to send OTP email to {email}: {exc}") from exc
+            raise OTPDeliveryError(
+                f"Failed to send OTP email to {email}: {exc}"
+            ) from exc
 
     @staticmethod
     def _deliver_sms(phone_number: str, code: str) -> None:
@@ -201,26 +318,82 @@ class OTPManager:
         try:
             send_regular_sms(phone_number, sms)
         except requests.RequestException as exc:
-            raise OTPDeliveryError(f"Failed to send OTP SMS to {phone_number}: {exc}") from exc
-    
-    # ── External Delivery ──────────────────────────────────────────────────────────────
-    @staticmethod
-    def deliver_sms_externally(phone_number) -> str:
+            raise OTPDeliveryError(
+                f"Failed to send OTP SMS to {phone_number}: {exc}"
+            ) from exc
+
+    # ── External SMS Delivery (Termii pin_id with purpose binding) ────────────
+
+    @classmethod
+    def deliver_sms_externally(
+        cls,
+        phone_number: str,
+        *,
+        purpose: str = OTPPurpose.AUTH_LOGIN_SIGNUP,
+    ) -> tuple[str, str]:
+        """
+        Send SMS OTP via external provider and store a signed purpose binding
+        under `otp_ext:<purpose>:<pin_id>` so validators reject cross-purpose replay.
+        Returns (pin_id, purpose_signature).
+        """
+        norm_purpose = OTPPurpose.normalize(purpose)
+        cls._enforce_rate_limit(norm_purpose, "phone", phone_number)
         try:
             pin_id = send_otp_sms(phone_number)
-            return pin_id
         except requests.RequestException as exc:
-            raise OTPDeliveryError(f"Failed to send OTP SMS to {phone_number}: {exc}") from exc
-    
-    @staticmethod
-    def verify_externally(otp_id:str, code: str):
+            raise OTPDeliveryError(
+                f"Failed to send OTP SMS to {phone_number}: {exc}"
+            ) from exc
+
+        sig = sign_otp_purpose(norm_purpose, phone_number, str(pin_id))
+        cache.set(
+            _external_lookup_key(norm_purpose, str(pin_id)),
+            {
+                "identifier": str(phone_number),
+                "purpose": norm_purpose,
+                "sig": sig,
+            },
+            timeout=settings.OTP_EXPIRY,
+        )
+        return str(pin_id), sig
+
+    @classmethod
+    def verify_externally(
+        cls,
+        otp_id: str,
+        code: str,
+        *,
+        purpose: str = OTPPurpose.AUTH_LOGIN_SIGNUP,
+        expected_signature: str | None = None,
+    ) -> str:
+        """
+        Verify an external SMS OTP pin_id strictly against its signed purpose binding.
+        """
+        norm_purpose = OTPPurpose.normalize(purpose)
+        ext_key = _external_lookup_key(norm_purpose, str(otp_id))
+        binding = cache.get(ext_key)
+        if not isinstance(binding, dict) or binding.get("purpose") != norm_purpose:
+            raise OTPInvalidError("OTP is invalid, expired, or does not match this action.")
+
+        stored_sig = binding.get("sig", "")
+        if not verify_otp_purpose_signature(
+            stored_sig,
+            purpose=norm_purpose,
+            identifier=binding.get("identifier"),
+            token_part=str(otp_id),
+        ):
+            raise OTPInvalidError("OTP signature verification failed.")
+
+        if expected_signature and not hmac.compare_digest(
+            str(expected_signature), stored_sig
+        ):
+            raise OTPInvalidError("OTP signature mismatch.")
+
         try:
             verified, identifier = verify_otp(otp_id, code)
             if verified:
+                cache.delete(ext_key)
                 return identifier
-            else:
-                raise requests.RequestException
-        except requests.RequestException as exc:
+            raise requests.RequestException("Provider returned unverified")
+        except requests.RequestException:
             raise OTPInvalidError("OTP is invalid or has expired.")
-
-# we need a fall back for the phonenumber like whatsapp or email after a certain time.

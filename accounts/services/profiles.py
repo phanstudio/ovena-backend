@@ -40,7 +40,16 @@ def normalize_profile_type(profile_type: Optional[str]) -> Optional[str]:
     if not profile_type:
         return None
     pt = profile_type.strip().lower()
-    return _LEGACY_ALIASES.get(pt, pt)
+    if pt in _LEGACY_ALIASES:
+        from common.utils.deprecation import emit_deprecation_warning
+
+        emit_deprecation_warning(
+            f"profile_type='{pt}'",
+            f"Use canonical '{_LEGACY_ALIASES[pt]}' instead.",
+            remove_after="2027-01-01",
+        )
+        return _LEGACY_ALIASES[pt]
+    return pt
 
 
 def has_profile(user, profile_type: str) -> bool:

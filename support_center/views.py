@@ -4,26 +4,14 @@ from django.utils import timezone
 from drf_spectacular.utils import extend_schema  # type: ignore
 from rest_framework import status
 from rest_framework.decorators import action
-from rest_framework.exceptions import NotFound
-from rest_framework.generics import GenericAPIView
 from rest_framework.mixins import CreateModelMixin, ListModelMixin, RetrieveModelMixin
 from rest_framework.pagination import LimitOffsetPagination
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet
-
-from accounts.models import BusinessAdmin, DriverProfile, PrimaryAgent
-from admin_api.models import AppAdmin
-from authflow.authentication import (
-    CustomAppAdminAuth,
-    CustomBAdminAuth,
-    CustomBStaffAuth,
-    CustomDriverAuth,
-)
 from authflow.permissions import (
     IsBusinessAdmin,
     IsBusinessStaff,
-    IsDriverWithoutApproval,
 )
 from common.customer.view import BaseCustomerAPIView
 from support_center.models import SupportTicket, SupportTicketMessage
@@ -57,6 +45,12 @@ from support_center.services import (
     notify_ticket_status_change,
 )
 from support_center.tasks import auto_assign_ticket
+from common.views import (
+    BaseAppAdminAPIView,
+    BaseBusinessAdminAPIView,
+    BaseBusinessStaffAPIView,
+    BaseDriverUnapprovedAPIView,
+)
 
 
 class SupportPagination(LimitOffsetPagination):
@@ -95,51 +89,26 @@ def _apply_common_ticket_filters(qs, params):
     return qs
 
 
-# Base views
-class BaseDriverSupportAPIView(GenericAPIView):
-    authentication_classes = [CustomDriverAuth]
-    permission_classes = [IsDriverWithoutApproval]
-
-    def get_driver(self, request) -> DriverProfile:
-        try:
-            return request.user.driver_profile
-        except DriverProfile.DoesNotExist:
-            raise NotFound("Driver profile not found")
+# Base views (support endpoints intentionally allow suspended users)
+class BaseDriverSupportAPIView(BaseDriverUnapprovedAPIView):
+    allow_suspended = True
 
 
-class BaseBusinessSupportAPIView(GenericAPIView):
-    authentication_classes = [CustomBAdminAuth]
+class BaseBusinessSupportAPIView(BaseBusinessAdminAPIView):
     permission_classes = [IsBusinessAdmin]
-
-    def get_business_admin(self, request) -> BusinessAdmin:
-        try:
-            return request.user.business_admin
-        except BusinessAdmin.DoesNotExist:
-            raise NotFound("Business Admin not found")
+    allow_suspended = True
 
 
-class BaseBusinessStaffSupportAPIView(GenericAPIView):
-    authentication_classes = [CustomBStaffAuth]
+class BaseBusinessStaffSupportAPIView(BaseBusinessStaffAPIView):
     permission_classes = [IsBusinessStaff]
-
-    def get_business_staff(self, request) -> PrimaryAgent:
-        try:
-            return request.user.primary_agent
-        except PrimaryAgent.DoesNotExist:
-            raise NotFound("Business Staff not found")
+    allow_suspended = True
 
 
-class BaseAppAdminSupportAPIView(GenericAPIView):
-    authentication_classes = [CustomAppAdminAuth]
+class BaseAppAdminSupportAPIView(BaseAppAdminAPIView):
     permission_classes = [IsSupportAppAdmin]
+    allow_suspended = True
     # Override on subclasses to restrict to specific AppAdmin.Role values when needed.
     allowed_admin_roles: tuple[str, ...] | None = None
-
-    def get_app_admin(self, request) -> AppAdmin:
-        try:
-            return request.user.app_admin
-        except AppAdmin.DoesNotExist:
-            return get_object_or_404(AppAdmin, user=request.user)
 
 
 # Views

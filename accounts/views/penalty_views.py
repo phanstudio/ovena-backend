@@ -4,8 +4,7 @@ from django.db import IntegrityError
 from django.db.models import Q
 from rest_framework import status
 from rest_framework.exceptions import NotFound, PermissionDenied
-from rest_framework.generics import GenericAPIView
-from rest_framework.permissions import IsAuthenticated
+from common.views import BaseAuthenticatedAPIView
 from rest_framework.response import Response
 
 from accounts.models import Appeal, Penalty, Suspension
@@ -20,18 +19,14 @@ from accounts.services.suspensions import (
     get_penalty_state,
     resolve_business_id_for_user,
 )
-from authflow.authentication import CustomJWtAuth
 
 
-class MyPenaltyStatusView(GenericAPIView):
+class MyPenaltyStatusView(BaseAuthenticatedAPIView):
     """
     GET /api/accounts/penalties/me/
-    Intentionally omits IsNotSuspended so suspended users can inspect their
+    Intentionally allows suspended users so they can inspect their
     active restrictions, strike history, and submit appeals.
     """
-
-    authentication_classes = [CustomJWtAuth]
-    permission_classes = [IsAuthenticated]
 
     def get(self, request):
         user = request.user
@@ -64,15 +59,13 @@ class MyPenaltyStatusView(GenericAPIView):
         )
 
 
-class MyAppealsView(GenericAPIView):
+class MyAppealsView(BaseAuthenticatedAPIView):
     """
     GET  /api/accounts/appeals/me/  -> List the authenticated user's appeals.
     POST /api/accounts/appeals/me/  -> Submit a new appeal against a suspension or penalty.
-    Intentionally omits IsNotSuspended so suspended users can appeal!
+    Intentionally allows suspended users so they can appeal.
     """
 
-    authentication_classes = [CustomJWtAuth]
-    permission_classes = [IsAuthenticated]
     serializer_class = UserAppealCreateSerializer
 
     def get(self, request):
@@ -80,9 +73,7 @@ class MyAppealsView(GenericAPIView):
         return Response({"results": AppealSerializer(appeals, many=True).data})
 
     def post(self, request):
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        vd = serializer.validated_data
+        vd = self.get_validated_data()
 
         user = request.user
         suspension = None

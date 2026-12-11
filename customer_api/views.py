@@ -27,6 +27,7 @@ from menu.serializers.order import calculate_delivery_fee, PLATFORM_FEES_PERCENT
 from payments.models import UserAccount
 from rest_framework import status
 from authflow.services import OTPManager, OTPInvalidError
+from common.otp import OTPPurpose
 from common.utils.compression import decode_dict, encode_dict
 from accounts.models import User
 from payments.payouts.tasks import ensure_paystack_recipient_for_user_accounts
@@ -250,13 +251,13 @@ class OrderCalculationsView(BaseCustomerAPIView):
 class SendVerifyMixin():
     def send(self, identifier, channel: str = "phone", validator: str= "vaildator"):
         data = encode_dict(self.get_secert_code(validator, identifier))
-        code = OTPManager.send_blank(data)
-        OTPManager.send_code(channel, identifier, code)
+        code = OTPManager.send_blank(data, purpose=OTPPurpose.BANK_CHANGE)
+        OTPManager.send_code(channel, identifier, code, purpose=OTPPurpose.BANK_CHANGE)
         return code
     
     def verify(self, otp_code: str, unidentified_id:str, validator: str= "vaildator"): # a verify where we return the info
         try:
-            identifier = OTPManager.verify(otp_code=otp_code)
+            identifier = OTPManager.verify(otp_code=otp_code, purpose=OTPPurpose.BANK_CHANGE)
             vaild_data:str = decode_dict(identifier)
             
             if vaild_data != self.get_secert_code(validator, unidentified_id):

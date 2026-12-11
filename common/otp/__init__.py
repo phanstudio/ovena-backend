@@ -1,20 +1,35 @@
-from common.otp.base import OTPManager
-from common.otp.service import MultiChannelOTPService, BaseMultiChannelOTPService
-from common.otp.exceptions import (
-    OTPError,
-    OTPRateLimitError,
-    OTPGenerationError,
+from .base import (
+    OTPManager,
+    OTPPurpose,
+    sign_otp_purpose,
+    verify_otp_purpose_signature,
+)
+from .exceptions import (
     OTPDeliveryError,
+    OTPError,
+    OTPGenerationError,
     OTPInvalidError,
+    OTPRateLimitError,
+)
+from .service import (
+    ActionOTPService,
+    AuthOTPService,
+    BaseMultiChannelOTPService,
+    MultiChannelOTPService,
 )
 
 __all__ = [
     "OTPManager",
-    "MultiChannelOTPService",
-    "BaseMultiChannelOTPService",
+    "OTPPurpose",
+    "sign_otp_purpose",
+    "verify_otp_purpose_signature",
     "OTPError",
     "OTPRateLimitError",
     "OTPGenerationError",
-    "OTPDeliveryError",
     "OTPInvalidError",
+    "OTPDeliveryError",
+    "BaseMultiChannelOTPService",
+    "MultiChannelOTPService",
+    "AuthOTPService",
+    "ActionOTPService",
 ]

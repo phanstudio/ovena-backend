@@ -217,15 +217,24 @@ class TestRoleScopedSuspensions:
         perm = IsNotSuspended()
         factory = APIRequestFactory()
 
+        # Real driver token issued while suspended
+        Suspension.objects.create(user=driver_user, role=PROFILE_DRIVER, level="temporary")
+        clear_suspension_cache(driver_user.id)
+
+        driver_tokens = issue_jwt_for_user(driver_user, active_profile=PROFILE_DRIVER)
         request = factory.get("/")
         request.user = driver_user
-        request.auth = {"active_profile": PROFILE_DRIVER, "suspended": True}
-
+        request.auth = RefreshToken(driver_tokens["refresh"]).access_token
         assert perm.has_permission(request, None) is False
 
-        # Customer token is not suspended
-        request.auth = {"active_profile": PROFILE_CUSTOMER, "suspended": False}
+        # Customer token on the same user is NOT suspended
+        cust_tokens = issue_jwt_for_user(driver_user, active_profile=PROFILE_CUSTOMER)
+        request.auth = RefreshToken(cust_tokens["refresh"]).access_token
         assert perm.has_permission(request, None) is True
+
+        # Legacy token missing structured 'penalty' claim is rejected (force sign-out)
+        request.auth = {"active_profile": PROFILE_CUSTOMER, "suspended": False}
+        assert perm.has_permission(request, None) is False
 
     def test_appeal_approval_clears_suspension(self, driver_user):
         suspension = Suspension.objects.create(user=driver_user, role=PROFILE_DRIVER, level="temporary")

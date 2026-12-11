@@ -20,6 +20,7 @@ from accounts.services.profiles import (
     PROFILE_CUSTOMER,
     PROFILE_DRIVER,
 )
+from common.utils.deprecation import deprecated
 
 logger = logging.getLogger(__name__)
 
@@ -447,8 +448,12 @@ def is_restricted(
     return "full_lock" in restrictions or restriction in restrictions
 
 
+@deprecated(
+    "Use accounts.services.penalties.suspend_target / lift_suspension instead.",
+    remove_after="2027-01-01",
+)
 def set_suspended(user_id: int, role: str | None = None, value: bool = True):
-    """Backward-compatible helper for legacy callers."""
+    """Deprecated backward-compatible helper for legacy callers."""
     cache.set(_legacy_key(user_id, role), value, SUSPENSION_TTL)
     clear_suspension_cache(user_id, role=role)
 

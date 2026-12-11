@@ -57,9 +57,9 @@ class IsNotSuspended(permissions.BasePermission):
 
         auth = request.auth if (request.auth and hasattr(request.auth, "get")) else None
 
-        # Backward compatibility: legacy/mock tokens with explicit suspended=True and no structured penalty dict
-        if auth is not None and "penalty" not in auth and auth.get("suspended") is True:
-            self.message = "Your account has been suspended."
+        # Reject legacy tokens without structured penalty claim
+        if auth is not None and not isinstance(auth.get("penalty"), dict):
+            self.message = "Session expired. Please sign in again."
             return False
 
         active_profile = (auth.get("active_profile") if auth else None) or getattr(

@@ -11,6 +11,7 @@ from .views import driver_reg_views
 from .views import business_reg_views
 from .views import security_views
 from .views import penalty_views
+from .views import otp_views
 from image.views import BatchGenerateBusinessURLView
 
 token_urls = [
@@ -38,6 +39,8 @@ buisness_onboarding_urls = [
     path("phase3/", business_reg_views.RegisterMenusPhase3View.as_view(), name="business-register-menus-ob"),
     path("batch-gen-url/", BatchGenerateBusinessURLView.as_view(), name="business-batch-generate-url"),
     path("status/", business_reg_views.BusinessOnboardingStatusView.as_view(), name="business-onboard-status"),
+    path("send-email-otp/", otp_views.SendEmailForRegistration.as_view(), name="business-onboard-send-email-otp"),
+    path("verify-email-otp/", otp_views.VerifyEmailForRegistration.as_view(), name="business-onboard-verify-email-otp"),
 ]
 
 driver_onboarding_urls = [
@@ -74,6 +77,7 @@ urlpatterns = [
 
     path("send-email-otp/", SendEmailOTPView.as_view(), name="send-email-otp"),
     path("verify-email-otp/", VerifyEmailOTPView.as_view(), name="verify-email-otp"),
+    path("otp/action/send/", otp_views.SendActionOTPView.as_view(), name="action-otp-send"),
 
     path("", include(token_urls)),
     path("onboard/", include(buisness_onboarding_urls)),
