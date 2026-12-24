@@ -1135,9 +1135,8 @@ class BusinessTransactionHistoryView(BaseBuisAdminAPIView):
                         "amount_kobo": amount_kobo,
                         "signed_amount_kobo": -amount_kobo,
                         "amount_ngn": amount_kobo / 100,
-                        "reference": withdrawal.paystack_transfer_ref
-                        or withdrawal.paystack_transfer_code
-                        or "",
+                        "reference": withdrawal.transfer_reference,
+                        "provider": withdrawal.provider,
                         "description": withdrawal.failure_reason
                         or "Withdrawal request",
                         "created_at": withdrawal.requested_at,

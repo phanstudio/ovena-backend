@@ -459,38 +459,38 @@ def check_all_payment_timeouts():
 # ===== PAYMENT VERIFICATION TASKS =====
 # #:broken
 @shared_task(name='orders.verify_payment_status')
-def verify_payment_status(order_id): # this is broken needs fixing
+def verify_payment_status(order_id):
     """
-    Verify payment status with Paystack (if webhook failed)
+    Verify payment status with the order's payment gateway (if webhook failed)
     """
     try:
-        from payments.integrations.client import client
-        
-        order = Order.objects.get(id=order_id)
-        
+        from payments.integrations.client import get_payment_client
+
+        order = Order.objects.select_related("sale").get(id=order_id)
+
         if not order.sale_id:
             return "No payment reference"
-        
-        # Verify with Paystack
-        result = client.verify_transaction(order.sale.paystack_reference)
-        
-        if result['status'] and result['data']['status'] == 'success':
+
+        gateway_client = get_payment_client(order.sale.payment_source)
+        result = gateway_client.verify_transaction(order.sale.gateway_reference)
+
+        if result.get('status') and (result.get('data') or {}).get('status') == 'success':
             # Payment successful, update order
             if order.status in [OrderStatus.PAYMENT_PENDING]:
                 order.status = OrderStatus.PENDING
                 order.sale.status = "in_escrow"
                 order.sale.save(update_fields=["status", "updated_at"])
                 order.save(update_fields=['status', 'last_modified_at'])
-                
+
                 # Notify all parties
                 from .websocket_utils import notify_payment_completed
                 notify_payment_completed(order)
-                
+
                 logger.info(f"Payment verified for order {order.id}")
                 return f"Payment verified for order {order.id}"
-        
+
         return f"Payment not completed for order {order.id}"
-        
+
     except Order.DoesNotExist:
         return f"Order {order_id} not found"
     except Exception as e:

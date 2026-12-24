@@ -79,7 +79,7 @@ def log_created_order(order, user, payment_url):
     # )
 
 
-def create_payment(order):
+def create_payment(order, provider: str | None = None):
     """
     Initializes payment for an order.
     Raises PermanentPaymentError / TemporaryPaymentError on failure.
@@ -90,7 +90,7 @@ def create_payment(order):
 
     for attempt in range(MAX_INIT_RETRIES):
         try:
-            sale_result = initialize_order_sale(order)
+            sale_result = initialize_order_sale(order, provider=provider)
             break
         except PermanentPaymentError:
             raise  # don't waste retries on bad input/auth
@@ -374,9 +374,9 @@ class OrderPaymentView(BaseCustomerAPIView):
                     status=status.HTTP_200_OK,
                 )
 
-        # method == "paystack" — do the external call outside the DB transaction
+        # method in ("paystack", "korapay") — do the external call outside the DB transaction
         try:
-            payment_url = create_payment(order)
+            payment_url = create_payment(order, provider=method)
         except Exception as exc:
             order.status = OrderStatus.PAYMENT_INITIALIZATION_FAILED
             order.next_retry_at = timezone.now() + timedelta(minutes=1)
@@ -399,6 +399,7 @@ class OrderPaymentView(BaseCustomerAPIView):
                 "order_id": order.id,
                 "order_number": order.order_number,
                 "status": order.status,
+                "provider": method,
                 "payment_url": payment_url,
                 "websocket_url": f"{settings.WEBSOCKET_URL}/ws/orders/{order.id}/",
                 "message": "Payment initialized. Please complete payment.",
@@ -442,8 +443,9 @@ class PaymentRetryView(BaseCustomerAPIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        retry_method = vd.get("method")
         try:
-            payment_url = create_payment(order)
+            payment_url = create_payment(order, provider=retry_method)
         except Exception as exc:
             order.status = OrderStatus.PAYMENT_INITIALIZATION_FAILED
             order.next_retry_at = timezone.now() + timedelta(minutes=1)
@@ -467,6 +469,7 @@ class PaymentRetryView(BaseCustomerAPIView):
             {
                 "order_id": order.id,
                 "order_number": order.order_number,
+                "provider": order.sale.payment_source if order.sale_id else retry_method,
                 "payment_url": payment_url,
                 "websocket_url": f"{settings.WEBSOCKET_URL}/ws/orders/{order.id}/",
                 "message": "Payment initialized. Please complete payment.",
@@ -641,7 +644,7 @@ class ResturantOrderView(GenericAPIView):
         return Response( #:bug check later
             {
                 "message": "Order accepted successfully",
-                "payment_reference": order.sale.paystack_reference if order.sale_id else "",
+                "payment_reference": order.sale.gateway_reference if order.sale_id else "",
             },
             status=status.HTTP_202_ACCEPTED,
         )

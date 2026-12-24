@@ -66,6 +66,9 @@ from .notifications import (
 from .settings import (
     AdminSystemSettingsView,
 )
+from .payment_config import (
+    AdminPaymentGatewayConfigView,
+)
 from .images import (
     AdminImageListCreateView,
     AdminImageDetailView,
@@ -136,6 +139,7 @@ __all__ = [
     "AdminNotificationListView",
     "AdminSendNotificationView",
     "AdminSystemSettingsView",
+    "AdminPaymentGatewayConfigView",
     "AdminImageListCreateView",
     "AdminImageDetailView",
     "AdminImageBulkDeleteView",

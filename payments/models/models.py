@@ -70,6 +70,7 @@ class PlatformConfig(models.Model):
 class Bank(models.Model):
     country = models.CharField(max_length=50)  # ISO 3166-1 alpha-2, e.g. "NG"
     code = models.CharField(max_length=20)
+    korapay_code = models.CharField(max_length=20, blank=True, default="")
     name = models.CharField(max_length=255)
     slug = models.SlugField(max_length=50)
     supports_transfer = models.BooleanField(default=True)
@@ -82,7 +83,12 @@ class Bank(models.Model):
                 name="unique_bank_per_country",
             )
         ]
-    
+
+    def get_code_for_provider(self, provider: str) -> str:
+        if (provider or "").strip().lower() == "korapay":
+            return self.korapay_code or self.code
+        return self.code
+
     def __str__(self):
         return self.name
 
@@ -128,16 +134,19 @@ class Sale(models.Model):
 
     SOURCE_POINTS = "points"
     SOURCE_PAYSTACK = "paystack"
-    
+    SOURCE_KORAPAY = "korapay"
+
     PAYMENT_SOURCE_CHOICES = [
         (SOURCE_POINTS, "Points"),
         (SOURCE_PAYSTACK, "Paystack"),
+        (SOURCE_KORAPAY, "Korapay"),
     ]
 
     # id = ULIDField(primary_key=True, editable=False)
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     reference = models.CharField(max_length=100, unique=True)
     paystack_reference = models.CharField(max_length=100, unique=True, null=True, blank=True)
+    provider_reference = models.CharField(max_length=100, unique=True, null=True, blank=True)
     paystack_access_code = models.CharField(max_length=100, blank=True)
     payment_source = models.CharField(max_length=100, choices=PAYMENT_SOURCE_CHOICES, default=SOURCE_PAYSTACK)
 
@@ -160,6 +169,10 @@ class Sale(models.Model):
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    @property
+    def gateway_reference(self) -> str:
+        return self.provider_reference or self.paystack_reference or self.reference
 
     def __str__(self):
         return f"Sale {self.reference} - NGN {self.total_amount / 100:.2f}"
@@ -273,12 +286,19 @@ class Withdrawal(models.Model):
         (STRATEGY_BATCH, "Batch"),
         (STRATEGY_REALTIME, "Realtime"),
     ]
+    PROVIDER_PAYSTACK = "paystack"
+    PROVIDER_KORAPAY = "korapay"
+    PROVIDER_CHOICES = [
+        (PROVIDER_PAYSTACK, "Paystack"),
+        (PROVIDER_KORAPAY, "Korapay"),
+    ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(User, on_delete=models.PROTECT, related_name="withdrawals")
     amount = models.BigIntegerField()
     status = models.CharField(max_length=50, choices=STATUS_CHOICES, default="pending_batch")
     strategy = models.CharField(max_length=20, choices=STRATEGY_CHOICES, default=STRATEGY_BATCH)
+    provider = models.CharField(max_length=30, choices=PROVIDER_CHOICES, default=PROVIDER_PAYSTACK, db_index=True)
 
     idempotency_key = models.CharField(max_length=128, blank=True)
 
@@ -288,7 +308,14 @@ class Withdrawal(models.Model):
 
     paystack_transfer_code = models.CharField(max_length=100, blank=True)
     paystack_transfer_ref = models.CharField(max_length=100, unique=True, null=True, blank=True)
-    paystack_recipient_code = models.CharField(max_length=100)
+    paystack_recipient_code = models.CharField(max_length=100, blank=True, default="")
+
+    provider_transfer_code = models.CharField(max_length=100, blank=True, default="")
+    provider_transfer_ref = models.CharField(max_length=100, unique=True, null=True, blank=True)
+
+    destination_bank_code = models.CharField(max_length=20, blank=True, default="")
+    destination_account_number = models.CharField(max_length=20, blank=True, default="")
+    destination_account_name = models.CharField(max_length=255, blank=True, default="")
 
     ledger_entry = models.OneToOneField(LedgerEntry, on_delete=models.PROTECT, null=True, blank=True)
     refund_ledger_entry = models.OneToOneField(LedgerEntry, on_delete=models.PROTECT, null=True, blank=True, related_name="refunded_withdrawal")
@@ -307,12 +334,23 @@ class Withdrawal(models.Model):
             models.UniqueConstraint(fields=["user", "idempotency_key"], condition=~models.Q(idempotency_key=""), name="uniq_withdrawal_user_idem"),
         ]
 
+    @property
+    def transfer_reference(self) -> str:
+        return (
+            self.provider_transfer_ref
+            or self.paystack_transfer_ref
+            or self.provider_transfer_code
+            or self.paystack_transfer_code
+            or ""
+        )
+
     def __str__(self):
         return f"Withdrawal NGN {self.amount/100:.2f} - {self.user} [{self.status}]"
 
 
 class PaystackWebhookLog(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    provider = models.CharField(max_length=30, default="paystack", db_index=True)
     event_type = models.CharField(max_length=100)
     event_id = models.CharField(max_length=100, blank=True)
     event_hash = models.CharField(max_length=64, db_index=True)
@@ -327,7 +365,7 @@ class PaystackWebhookLog(models.Model):
     def save(self, *args, **kwargs):
         if self.pk and PaystackWebhookLog.objects.filter(pk=self.pk).exists():
             original = PaystackWebhookLog.objects.get(pk=self.pk)
-            immutable_fields = ["event_type", "event_id", "event_hash", "paystack_reference", "payload", "signature_valid", "received_at"]
+            immutable_fields = ["provider", "event_type", "event_id", "event_hash", "paystack_reference", "payload", "signature_valid", "received_at"]
             for field in immutable_fields:
                 if getattr(original, field) != getattr(self, field):
                     raise ValidationError("Webhook payload fields are immutable after insert.")

@@ -1,9 +1,23 @@
 import logging
+from django.db.models import Q
 
 from .models import Order, OrderEvent, OrderStatus
 from .websocket_utils import notify_payment_completed, broadcast_to_order_group
 
 logger = logging.getLogger(__name__)
+
+
+def _find_order_by_reference(reference: str):
+    return (
+        Order.objects
+        .select_related("sale")
+        .filter(
+            Q(sale__provider_reference=reference)
+            | Q(sale__paystack_reference=reference)
+            | Q(sale__reference=reference)
+        )
+        .first()
+    )
 
 
 def order_update(data: dict) -> bool:
@@ -16,12 +30,7 @@ def order_update(data: dict) -> bool:
 
     logger.info("Payment webhook received: %s - %s", reference, status_msg)
 
-    order = (
-        Order.objects
-        .select_related("sale")
-        .filter(sale__paystack_reference=reference)
-        .first()
-    )
+    order = _find_order_by_reference(reference)
     if not order:
         logger.error("Order not found for payment reference: %s", reference)
         return False
@@ -62,7 +71,7 @@ def order_fail(data: dict) -> bool:
 
     logger.warning("Payment failed: %s", reference)
 
-    order = Order.objects.filter(sale__paystack_reference=reference).first()
+    order = _find_order_by_reference(reference)
     if not order:
         return False
 

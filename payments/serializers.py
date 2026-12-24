@@ -19,6 +19,12 @@ class SaleInitializeSerializer(serializers.Serializer):
     amount_kobo = serializers.IntegerField(required=True, min_value=1)
     driver_id = serializers.CharField(required=False, allow_null=True, default=None)
     metadata = serializers.DictField(required=False, default=dict)
+    provider = serializers.ChoiceField(
+        choices=["paystack", "korapay"],
+        required=False,
+        allow_null=True,
+        default=None,
+    )
 
 
 class SaleRefundSerializer(serializers.Serializer):

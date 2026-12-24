@@ -7,6 +7,7 @@ from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
+from payments.integrations.client import get_payment_client
 from payments.integrations.paystack.client import PaystackClient
 from payments.integrations.paystack.errors import PaystackRequestError
 from payments.models import Withdrawal, UserAccount
@@ -89,7 +90,6 @@ def retry_pending_withdrawals():
 def reconcile_stale_processing_withdrawals():
     hours = int(getattr(settings, "PAYMENTS_STALE_WITHDRAWAL_HOURS", 6))
     cutoff = timezone.now() - timedelta(hours=hours)
-    paystack_client = PaystackClient()
 
     reconciled = 0
     skipped = 0
@@ -101,9 +101,10 @@ def reconcile_stale_processing_withdrawals():
     ).select_related("user")
 
     for withdrawal in qs.iterator(chunk_size=100):
-        transfer_ref = withdrawal.paystack_transfer_ref
-        transfer_code = withdrawal.paystack_transfer_code
-        lookup_key = transfer_code or transfer_ref
+        provider = withdrawal.provider or Withdrawal.PROVIDER_PAYSTACK
+        transfer_ref = withdrawal.provider_transfer_ref or withdrawal.paystack_transfer_ref
+        transfer_code = withdrawal.provider_transfer_code or withdrawal.paystack_transfer_code
+        lookup_key = transfer_ref or transfer_code
 
         if not lookup_key:
             skipped += 1
@@ -114,10 +115,11 @@ def reconcile_stale_processing_withdrawals():
             continue
 
         try:
+            gateway_client = get_payment_client(provider)
             if transfer_ref:
-                ps = paystack_client.verify_transfer(transfer_ref).get("data", {})
+                ps = gateway_client.verify_transfer(transfer_ref).get("data", {})
             else:
-                ps = paystack_client.fetch_transfer(transfer_code).get("data", {})
+                ps = gateway_client.fetch_transfer(transfer_code).get("data", {})
         except Exception as exc:
             errors += 1
             logger.warning(
@@ -125,6 +127,7 @@ def reconcile_stale_processing_withdrawals():
                 extra={
                     "withdrawal_id": str(withdrawal.id),
                     "user_id": str(withdrawal.user_id),
+                    "provider": provider,
                     "provider_ref": lookup_key,
                     "reason": str(exc),
                 },
@@ -137,14 +140,15 @@ def reconcile_stale_processing_withdrawals():
                 mark_withdrawal_paid(withdrawal)
                 reconciled += 1
             elif status == "reversed":
-                reason = ps.get("failure_reason") or ps.get("gateway_response") or "Paystack marked transfer as reversed"
+                reason = ps.get("failure_reason") or ps.get("gateway_response") or f"{provider} marked transfer as reversed"
                 mark_withdrawal_reversed(withdrawal, reason)
                 reconciled += 1
             elif status in {"failed", "rejected"}:
-                reason = ps.get("failure_reason") or ps.get("gateway_response") or "Paystack marked transfer as failed"
+                reason = ps.get("failure_reason") or ps.get("gateway_response") or f"{provider} marked transfer as failed"
                 mark_withdrawal_failed(withdrawal, reason)
                 reconciled += 1
             else:
+                # pending / processing / otp / queued — still in-flight
                 skipped += 1
         except Exception as exc:
             errors += 1

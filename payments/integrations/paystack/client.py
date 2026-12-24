@@ -6,16 +6,19 @@ from django.conf import settings
 from paystackapi.paystack import Paystack
 import requests
 
+from payments.integrations.base import BasePaymentClient
 from payments.integrations.paystack.errors import PaystackAPIError, PaystackRequestError
 
 
-class PaystackClient:
+class PaystackClient(BasePaymentClient):
     """
     Wrapper around the official/third-party `paystackapi` client.
 
     This keeps a single integration point (`PaystackClient`) while delegating
     request/response handling to the battle-tested SDK.
     """
+
+    provider_name = "paystack"
 
     def __init__(self, secret_key: str | None = None, timeout: int = 20):
         # timeout kept for API compatibility, but handled by the SDK internally.
@@ -53,7 +56,6 @@ class PaystackClient:
         return self._call(self._client.transaction.initialize, payload)
 
     def refund(self, payload: dict[str, Any]) -> dict[str, Any]:
-        # self._client.transaction.refund # fix refund
         return self._call(self._client.refund.create, payload)
 
     def create_transfer_recipient(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -63,7 +65,6 @@ class PaystackClient:
         return self._call(self._client.transfer.initiate, payload)
 
     def bulk_transfer(self, payload: dict[str, Any]) -> dict[str, Any]:
-        # self._client.transfer.bulk # was here before
         return self._call(self._client.transfer.initiate_bulk_transfer, payload)
 
     def verify_transfer(self, reference: str) -> dict[str, Any]:
@@ -86,7 +87,10 @@ class PaystackClient:
         return self._call(self._client.verification.verify_bvn, {"bvn": bvn})
     
     def verfy_account(self, payload: dict[str, Any]) ->  dict[str, Any]:
-        return self._call(self._client.verification.verify_account, payload) 
+        return self._call(self._client.verification.verify_account, payload)
+
+    def verify_account(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self.verfy_account(payload)
     
     def create_customer(self, payload: dict[str, Any]) ->  dict[str, Any]:
         """
@@ -189,9 +193,3 @@ class PaystackClient:
             currency (str): Any of NGN, USD, GHS or ZAR
         """
         return self._call(self._client.misc.list_banks, payload)
-
-    # def newone(self):
-    #     # self._call
-    #     self._client.customer.get()
-    #     # self._call(self._client.misc.list_banks)
-    #     self._client.transaction.verify()

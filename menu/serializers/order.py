@@ -25,10 +25,16 @@ def calculate_delivery_fee(is_delivery, distance_km)-> float:
 
 class PaymentRetrySerializer(serializers.Serializer):
     order_id = serializers.IntegerField()
+    method = serializers.ChoiceField(
+        choices=["paystack", "korapay"],
+        required=False,
+        allow_null=True,
+        default=None,
+    )
 
 
 class PaymentMethodSerializer(serializers.Serializer):
-    method = serializers.ChoiceField(choices=["points", "paystack"])
+    method = serializers.ChoiceField(choices=["points", "paystack", "korapay"])
     pin = serializers.CharField(max_length=4, min_length=4, required=False)
 
 

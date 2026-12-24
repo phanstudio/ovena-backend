@@ -13,10 +13,12 @@ from payments.models import Withdrawal
 from payments.services.sale_service import complete_service, initialize_sale, process_refund
 from payments.payouts.services import create_withdrawal_request, get_balance_summary
 from payments.payouts.tasks import process_withdrawal
+from payments.webhooks.korapay import handle_korapay_webhook
 from payments.webhooks.paystack import handle_paystack_webhook, process_event
 
 from payments.models import Bank
-from payments.integrations.client import client
+from payments.integrations.client import client, get_payment_client
+from payments.integrations.config import get_payment_gateway_config, is_provider_configured
 from common.pagination import PageNumberPagination
 from .serializers import (
     BankSerializer,
@@ -63,6 +65,7 @@ class SaleInitializeView(GenericAPIView):
                 business_owner_id=data["business_owner_id"],
                 amount_kobo=int(data["amount_kobo"]),
                 metadata=data.get("metadata", {}),
+                provider=data.get("provider"),
             )
             save_idempotent_response(row, result)
             return Response(result, status=status.HTTP_201_CREATED)
@@ -288,8 +291,36 @@ class PaystackWebhookView(GenericAPIView):
             request_id=request.headers.get("X-Request-ID", ""),
         )
         if status_code >= 400:
-            logger.warning("[WEBHOOK] %s", detail)
+            logger.warning("[PAYSTACK WEBHOOK] %s", detail)
         return Response({"detail": detail}, status=status_code)
+
+
+class KorapayWebhookView(GenericAPIView):
+    """POST /api/webhooks/korapay/"""
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        status_code, detail = handle_korapay_webhook(
+            payload_bytes=request.body or b"",
+            signature=request.headers.get("X-Korapay-Signature", ""),
+            parsed_body=request.data if isinstance(request.data, dict) else None,
+            request_id=request.headers.get("X-Request-ID", ""),
+        )
+        if status_code >= 400:
+            logger.warning("[KORAPAY WEBHOOK] %s", detail)
+        return Response({"detail": detail}, status=status_code)
+
+
+class PaymentGatewayPublicConfigView(GenericAPIView):
+    """
+    GET /api/payments/config/
+    Client-safe read-only view showing configured checkout gateways and their live/test mode.
+    Never exposes API keys or masked key prefixes.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response(get_payment_gateway_config(include_admin_details=False))
 
 
 # Backward-compatible function aliases for legacy routers and test suites
@@ -300,6 +331,7 @@ balance_view = WalletBalanceView.as_view()
 request_withdrawal_view = RequestWithdrawalView.as_view()
 withdrawal_history_view = WithdrawalHistoryView.as_view()
 paystack_webhook_view = PaystackWebhookView.as_view()
+korapay_webhook_view = KorapayWebhookView.as_view()
 
 
 def _process_webhook(body):
@@ -312,19 +344,44 @@ class SyncBanks(BaseAppAdminAPIView):
     def get(self, _request):
         try:
             country = "nigeria"
-            banks_data = client.list_banks({"country": country, "currency": "NGN"})
+            paystack_client = get_payment_client("paystack")
+            banks_data = paystack_client.list_banks({"country": country, "currency": "NGN"})
 
             if not banks_data.get('status'):
                 return Response({"detail": f'Sync failed: status failed'}, status=500)
 
+            korapay_by_slug: dict[str, str] = {}
+            korapay_by_name: dict[str, str] = {}
+            if is_provider_configured("korapay"):
+                try:
+                    kora_resp = get_payment_client("korapay").list_banks({"country_code": "NG"})
+                    for kb in (kora_resp.get("data") or []):
+                        k_code = str(kb.get("code") or "").strip()
+                        k_slug = str(kb.get("slug") or "").strip().lower()
+                        k_name = str(kb.get("name") or "").strip().lower()
+                        if k_code:
+                            if k_slug:
+                                korapay_by_slug[k_slug] = k_code
+                            if k_name:
+                                korapay_by_name[k_name] = k_code
+                except Exception as kora_exc:
+                    logger.warning("Korapay bank sync skipped: %s", kora_exc)
+
             unique_banks = {}
 
             for b in banks_data["data"]:
-                unique_banks[(country, b["code"])] = Bank(
+                code = str(b["code"])
+                slug = str(b.get("slug") or "")
+                name = str(b.get("name") or "")
+                kora_code = korapay_by_slug.get(slug.lower()) or korapay_by_name.get(name.lower()) or ""
+                if kora_code == code:
+                    kora_code = ""
+                unique_banks[(country, code)] = Bank(
                     country=country,
-                    code=b["code"],
-                    name=b["name"],
-                    slug=b["slug"],
+                    code=code,
+                    korapay_code=kora_code,
+                    name=name,
+                    slug=slug,
                     supports_transfer=b.get("supports_transfer", True),
                     active=b.get("active", True),
                 )
@@ -337,6 +394,7 @@ class SyncBanks(BaseAppAdminAPIView):
                 update_fields=[
                     "name",
                     "slug",
+                    "korapay_code",
                     "supports_transfer",
                     "active",
                 ],

@@ -111,7 +111,7 @@ class WithdrawalRequestSerializer(serializers.ModelSerializer):
     amount = serializers.SerializerMethodField()
     bank_snapshot = serializers.SerializerMethodField()
     review_snapshot = serializers.SerializerMethodField()
-    transfer_ref = serializers.CharField(source="paystack_transfer_ref", allow_blank=True, allow_null=True)
+    transfer_ref = serializers.CharField(source="transfer_reference", read_only=True)
     payment_withdrawal = serializers.SerializerMethodField()
     needs_manual_review = serializers.SerializerMethodField()
     created_at = serializers.DateTimeField(source="requested_at")
@@ -142,7 +142,13 @@ class WithdrawalRequestSerializer(serializers.ModelSerializer):
         return Decimal(obj.amount or 0) / Decimal("100")
 
     def get_bank_snapshot(self, obj):
-        return {"recipient_code": obj.paystack_recipient_code}
+        return {
+            "provider": obj.provider,
+            "recipient_code": obj.paystack_recipient_code,
+            "bank_code": obj.destination_bank_code,
+            "account_number": obj.destination_account_number,
+            "account_name": obj.destination_account_name,
+        }
 
     def get_review_snapshot(self, obj):
         return {"strategy": obj.strategy}
