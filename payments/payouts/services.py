@@ -263,28 +263,8 @@ def execute_realtime(withdrawal: Withdrawal):
     )
 
     gateway_client = get_payment_client(w.provider)
-    if w.provider == Withdrawal.PROVIDER_KORAPAY:
-        payload = {
-            "amount": int(w.amount),
-            "reference": transfer_ref,
-            "bank_code": w.destination_bank_code,
-            "account_number": w.destination_account_number,
-            "account_name": w.destination_account_name,
-            "email": getattr(w.user, "email", ""),
-            "reason": f"Withdrawal {w.id}",
-        }
-    else:
-        payload = {
-            "source": "balance",
-            "amount": int(w.amount),
-            "recipient": w.paystack_recipient_code,
-            "reference": transfer_ref,
-            "reason": f"Withdrawal {w.id}",
-        }
-
     try:
-        result = gateway_client.initiate_transfer(payload).get("data", {})
-        transfer_code = result.get("transfer_code") or result.get("reference") or ""
+        transfer_code = gateway_client.execute_realtime_payout(w)
         w.provider_transfer_code = transfer_code
         if w.provider == Withdrawal.PROVIDER_PAYSTACK:
             w.paystack_transfer_code = transfer_code
@@ -370,79 +350,27 @@ def execute_batch(batch_date: date | None = None) -> dict:
 
     for provider_name, group_items in grouped.items():
         gateway_client = get_payment_client(provider_name)
-        if provider_name == Withdrawal.PROVIDER_KORAPAY:
-            batch_ref = f"BATCH_{run_date.strftime('%Y%m%d')}_{group_items[0].id.hex[:8]}"
-            transfers = [
-                {
-                    "amount": int(w.amount),
-                    "reference": w.provider_transfer_ref,
-                    "bank_code": w.destination_bank_code,
-                    "account_number": w.destination_account_number,
-                    "account_name": w.destination_account_name,
-                    "email": getattr(w.user, "email", ""),
-                    "reason": f"Batch payout {run_date.isoformat()}",
-                }
-                for w in group_items
-            ]
-            try:
-                result = gateway_client.bulk_transfer(
-                    {
-                        "batch_reference": batch_ref,
-                        "description": f"Batch payout {run_date.isoformat()}",
-                        "currency": "NGN",
-                        "transfers": transfers,
-                    }
-                )
-                batch_data = result.get("data") or {}
-                batch_code = batch_data.get("batch_reference") or batch_ref
-                for w in group_items:
-                    w.provider_transfer_code = batch_code
-                    w.save(update_fields=["provider_transfer_code"])
-                total_queued += len(group_items)
-            except Exception as exc:
-                logger.exception(
-                    "payments.withdrawal.batch.transfer_failed",
-                    extra={"provider": provider_name, "count": len(group_items)},
-                )
-                errors[provider_name] = str(exc)
-        else:
-            transfers = [
-                {
-                    "amount": int(w.amount),
-                    "recipient": w.paystack_recipient_code,
-                    "reference": w.paystack_transfer_ref,
-                    "reason": f"Batch payout {run_date.isoformat()}",
-                }
-                for w in group_items
-            ]
-            try:
-                result = gateway_client.bulk_transfer({"currency": "NGN", "transfers": transfers})
-                payloads = result.get("data", [])
-            except Exception as exc:
-                logger.exception(
-                    "payments.withdrawal.batch.transfer_failed",
-                    extra={"provider": provider_name, "count": len(group_items)},
-                )
-                errors[provider_name] = str(exc)
-                continue
+        try:
+            outcomes = gateway_client.execute_batch_payout(group_items, run_date)
+        except Exception as exc:
+            logger.exception(
+                "payments.withdrawal.batch.transfer_failed",
+                extra={"provider": provider_name, "count": len(group_items)},
+            )
+            errors[provider_name] = str(exc)
+            continue
 
-            response_map = {
-                row.get("reference"): row
-                for row in payloads
-                if isinstance(row, dict) and row.get("reference")
-            }
-
-            for w in group_items:
-                row = response_map.get(w.paystack_transfer_ref)
-                if row:
-                    code = row.get("transfer_code", "")
+        for item in outcomes:
+            w = item["withdrawal"]
+            code = item.get("transfer_code", "")
+            if code:
+                w.provider_transfer_code = code
+                if w.provider == Withdrawal.PROVIDER_PAYSTACK:
                     w.paystack_transfer_code = code
-                    w.provider_transfer_code = code
-                    w.save(update_fields=["paystack_transfer_code", "provider_transfer_code"])
-                    status_str = (row.get("status") or "").lower().strip()
-                    if status_str in ("failed", "rejected"):
-                        mark_withdrawal_failed(w, row.get("reason") or "Paystack bulk transfer item rejected")
-            total_queued += len(group_items)
+                w.save(update_fields=["provider_transfer_code", "paystack_transfer_code"])
+            if item.get("failed"):
+                mark_withdrawal_failed(w, item.get("reason") or f"{provider_name} bulk transfer item rejected")
+        total_queued += len(group_items)
 
     response = {"batch_date": str(run_date), "count": len(valid_pending), "queued": total_queued}
     if errors:

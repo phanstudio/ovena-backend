@@ -2,7 +2,7 @@ from django.conf import settings
 from django.core.validators import validate_email
 from django.core.exceptions import ValidationError
 
-from payments.integrations.client import client
+from payments.integrations.client import get_payment_client
 from payments.integrations.korapay.classify import classify_korapay_error
 from payments.integrations.korapay.errors import KorapayClientError
 from payments.integrations.paystack.errors import PaystackClientError
@@ -10,18 +10,15 @@ from payments.integrations.paystack.classify import classify_paystack_error
 from payments.services.sale_service import initialize_sale
 
 
-paystack_client = client
-
-
 def initialize_paystack_transaction(amount, email):
     """
-    Initialize a Paystack transaction using the unified PaystackClient.
+    Initialize a Paystack transaction via the payment client factory.
     """
     payload = {
         "amount": round(amount * 100),  # amount in kobo (5000 = ₦50.00)
         "email": check_email_with_default(email),
     }
-    return paystack_client.initialize_transaction(payload)
+    return get_payment_client("paystack").initialize_transaction(payload)
 
 
 def initialize_order_sale(order, provider: str | None = None):

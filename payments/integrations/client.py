@@ -4,6 +4,11 @@ from .config import get_active_checkout_provider, get_active_payout_provider
 from .korapay.client import KorapayClient
 from .paystack.client import PaystackClient
 
+_CLIENT_REGISTRY = {
+    "paystack": PaystackClient,
+    "korapay": KorapayClient,
+}
+
 
 def get_payment_client(provider: str | None = None, *, purpose: str = "checkout"):
     """
@@ -20,13 +25,7 @@ def get_payment_client(provider: str | None = None, *, purpose: str = "checkout"
             provider = get_active_checkout_provider()
 
     normalized = str(provider).strip().lower()
-    if normalized == "paystack":
-        return PaystackClient()
-    if normalized == "korapay":
-        return KorapayClient()
-
-    raise ValueError(f"Unknown payment provider: {provider}")
-
-
-# Backward-compatible default Paystack client used by subscriptions/cards/legacy imports.
-client = PaystackClient()
+    client_cls = _CLIENT_REGISTRY.get(normalized)
+    if client_cls is None:
+        raise ValueError(f"Unknown payment provider: {provider}")
+    return client_cls()

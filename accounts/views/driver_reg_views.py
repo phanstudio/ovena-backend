@@ -22,7 +22,7 @@ from accounts.serializers import (
     OnboardingStatusOutputSerializer,
 )
 from payments.models import Bank
-from payments.integrations import client
+from payments.integrations.client import get_payment_client
 from verification import service as verification_service
 from referrals.services import apply_referral_code
 from drf_spectacular.utils import extend_schema # type: ignore
@@ -713,7 +713,7 @@ class OnboardingPhase4View(GenericAPIView):
             "bank_code": bank_code
         }
         try:
-            paystack_resp = client.verfy_account(payload)
+            paystack_resp = get_payment_client("paystack").verify_account(payload)
             bank_data = paystack_resp.get("data") or {}
             bank_success = bool(paystack_resp.get("status")) and bool(bank_data.get("account_name")) #old: bank_result["success"]
             resolved_account_name = bank_data.get("account_name") or data["account_name"]

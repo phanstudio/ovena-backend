@@ -1,5 +1,6 @@
 from django.shortcuts import redirect
-from payments.integrations.client import client
+from payments.integrations.client import get_payment_client
+
 
 def paystack_callback(request):
     reference = request.GET.get("reference")
@@ -8,7 +9,7 @@ def paystack_callback(request):
         return redirect("/payment-error/")
 
     try:
-        data = client.verify_transaction(reference)
+        data = get_payment_client("paystack").verify_transaction(reference)
     except Exception:
         return redirect("/payment-processing/")
 

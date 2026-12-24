@@ -17,7 +17,7 @@ from payments.webhooks.korapay import handle_korapay_webhook
 from payments.webhooks.paystack import handle_paystack_webhook, process_event
 
 from payments.models import Bank
-from payments.integrations.client import client, get_payment_client
+from payments.integrations.client import get_payment_client
 from payments.integrations.config import get_payment_gateway_config, is_provider_configured
 from common.pagination import PageNumberPagination
 from .serializers import (

@@ -25,7 +25,6 @@ from payments.payouts.constants import (
 )
 from payments.payouts.bridge import resolve_payout_account
 from dataclasses import dataclass
-from payments.integrations.config import get_active_payout_provider
 
 
 @dataclass
@@ -87,17 +86,9 @@ class WithdrawalEligibilityEvaluator:
     # ------------------------------------------------------------------
 
     def check_recipient_ready(self, account) -> bool:
-        if not account:
-            return False
+        from payments.integrations.client import get_payment_client
 
-        provider = get_active_payout_provider()
-        if provider == "korapay":
-            return bool(
-                getattr(account, "bank_code", "")
-                and getattr(account, "bank_account_number", "")
-                and getattr(account, "bank_account_name", "")
-            )
-        return bool(account.get_recipient_code())
+        return get_payment_client(purpose="payout").is_destination_ready(account)
 
     def check_cooldown(self) -> bool:
         last = (

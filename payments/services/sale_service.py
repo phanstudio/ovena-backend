@@ -57,15 +57,7 @@ def initialize_sale(
 
     sale_ref = f"SALE_{uuid.uuid4().hex[:12].upper()}"
 
-    callback_url = (
-        getattr(settings, "KORAPAY_CALLBACK_URL", "")
-        if active_provider == "korapay"
-        else getattr(
-            settings,
-            "PAYSTACK_CALLBACK_URL",
-            "https://ovena-backend-production.up.railway.app/api/payments/paystack/callback/",
-        )
-    )
+    gateway_client = get_payment_client(active_provider)
 
     payload = {
         "email": payer.email,
@@ -79,9 +71,8 @@ def initialize_sale(
             "split_breakdown": split,
             **(metadata or {}),
         },
-        "callback_url": callback_url,
+        "callback_url": gateway_client.get_callback_url(),
     }
-    gateway_client = get_payment_client(active_provider)
     data = gateway_client.initialize_transaction(payload).get("data", {})
 
     gateway_ref = data.get("reference", sale_ref)

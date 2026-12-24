@@ -85,9 +85,9 @@ class Bank(models.Model):
         ]
 
     def get_code_for_provider(self, provider: str) -> str:
-        if (provider or "").strip().lower() == "korapay":
-            return self.korapay_code or self.code
-        return self.code
+        normalized = (provider or "").strip().lower()
+        provider_specific = getattr(self, f"{normalized}_code", "") if normalized else ""
+        return provider_specific or self.code
 
     def __str__(self):
         return self.name

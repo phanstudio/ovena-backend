@@ -5,7 +5,6 @@ from datetime import date
 from django.db.models import Q
 
 from payments.integrations.client import get_payment_client
-from payments.integrations.korapay.client import naira_to_kobo
 from payments.models import ReconciliationLog, Withdrawal
 
 
@@ -55,12 +54,7 @@ def run_reconciliation(*, run_date: date, alert_callback=None) -> dict:
         provider = withdrawal.provider or Withdrawal.PROVIDER_PAYSTACK
         try:
             gateway_client = get_payment_client(provider)
-            if provider == Withdrawal.PROVIDER_KORAPAY:
-                lookup = withdrawal.provider_transfer_ref or withdrawal.provider_transfer_code
-                ps = gateway_client.verify_transfer(lookup).get("data", {})
-            else:
-                lookup = withdrawal.paystack_transfer_code or withdrawal.paystack_transfer_ref
-                ps = gateway_client.fetch_transfer(lookup).get("data", {})
+            remote = gateway_client.fetch_payout_for_reconciliation(withdrawal)
             checked += 1
         except Exception as exc:
             mismatches.append(
@@ -75,13 +69,7 @@ def run_reconciliation(*, run_date: date, alert_callback=None) -> dict:
             )
             continue
 
-        if provider == Withdrawal.PROVIDER_KORAPAY:
-            provider_amount_kobo = ps.get("amount_kobo")
-            if provider_amount_kobo is None:
-                provider_amount_kobo = naira_to_kobo(ps.get("amount"))
-        else:
-            provider_amount_kobo = ps.get("amount")
-
+        provider_amount_kobo = remote.get("amount_kobo")
         if provider_amount_kobo != withdrawal.amount:
             mismatches.append(
                 {
@@ -95,38 +83,20 @@ def run_reconciliation(*, run_date: date, alert_callback=None) -> dict:
                 }
             )
 
-        if provider == Withdrawal.PROVIDER_KORAPAY:
-            dest = ps.get("destination") or ps.get("bank_account") or {}
-            bank_acct = dest.get("bank_account") if isinstance(dest.get("bank_account"), dict) else dest
-            ps_account = (bank_acct.get("account_number") or bank_acct.get("account") or "").strip()
-            if withdrawal.destination_account_number and ps_account and ps_account != withdrawal.destination_account_number:
-                mismatches.append(
-                    {
-                        "severity": _severity("recipient_mismatch"),
-                        "issue": "recipient_mismatch",
-                        "provider": provider,
-                        "withdrawal_id": str(withdrawal.id),
-                        "user_id": str(withdrawal.user_id),
-                        "local_recipient": withdrawal.destination_account_number,
-                        "provider_recipient": ps_account,
-                    }
-                )
-        else:
-            ps_recipient = ps.get("recipient", {}).get("recipient_code", "")
-            if ps_recipient != withdrawal.paystack_recipient_code:
-                mismatches.append(
-                    {
-                        "severity": _severity("recipient_mismatch"),
-                        "issue": "recipient_mismatch",
-                        "provider": provider,
-                        "withdrawal_id": str(withdrawal.id),
-                        "user_id": str(withdrawal.user_id),
-                        "local_recipient": withdrawal.paystack_recipient_code,
-                        "paystack_recipient": ps_recipient,
-                    }
-                )
+        if not remote.get("recipient_matches", True):
+            mismatches.append(
+                {
+                    "severity": _severity("recipient_mismatch"),
+                    "issue": "recipient_mismatch",
+                    "provider": provider,
+                    "withdrawal_id": str(withdrawal.id),
+                    "user_id": str(withdrawal.user_id),
+                    "local_recipient": remote.get("local_recipient", ""),
+                    "provider_recipient": remote.get("provider_recipient", ""),
+                }
+            )
 
-        ps_status = ps.get("status", "")
+        ps_status = remote.get("status", "")
         if not _local_vs_provider_status(withdrawal.status, ps_status):
             mismatches.append(
                 {

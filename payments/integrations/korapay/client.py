@@ -32,6 +32,7 @@ class KorapayClient(BasePaymentClient):
     """HTTP client for Korapay (Kora) Checkout, Payouts, and Bank APIs."""
 
     provider_name = "korapay"
+    requires_transfer_recipient = False
 
     def __init__(
         self,
@@ -51,6 +52,9 @@ class KorapayClient(BasePaymentClient):
         ).rstrip("/")
         self.timeout = timeout
         self._session = requests.Session()
+
+    def get_callback_url(self) -> str:
+        return getattr(settings, "KORAPAY_CALLBACK_URL", "")
 
     def _headers(self, *, use_public_key: bool = False) -> dict[str, str]:
         token = self.public_key if use_public_key else self.secret_key
@@ -242,6 +246,74 @@ class KorapayClient(BasePaymentClient):
 
     def fetch_transfer(self, transfer_code: str) -> dict[str, Any]:
         return self.verify_transfer(transfer_code)
+
+    def execute_realtime_payout(self, withdrawal: Any) -> str:
+        transfer_ref = withdrawal.provider_transfer_ref or withdrawal.paystack_transfer_ref
+        payload = {
+            "amount": int(withdrawal.amount),
+            "reference": transfer_ref,
+            "bank_code": withdrawal.destination_bank_code,
+            "account_number": withdrawal.destination_account_number,
+            "account_name": withdrawal.destination_account_name,
+            "email": getattr(withdrawal.user, "email", ""),
+            "reason": f"Withdrawal {withdrawal.id}",
+        }
+        result = self.initiate_transfer(payload).get("data", {})
+        return result.get("reference") or transfer_ref or ""
+
+    def execute_batch_payout(self, withdrawals: list[Any], run_date) -> list[dict[str, Any]]:
+        batch_ref = f"BATCH_{run_date.strftime('%Y%m%d')}_{withdrawals[0].id.hex[:8]}"
+        transfers = [
+            {
+                "amount": int(w.amount),
+                "reference": w.provider_transfer_ref,
+                "bank_code": w.destination_bank_code,
+                "account_number": w.destination_account_number,
+                "account_name": w.destination_account_name,
+                "email": getattr(w.user, "email", ""),
+                "reason": f"Batch payout {run_date.isoformat()}",
+            }
+            for w in withdrawals
+        ]
+        result = self.bulk_transfer(
+            {
+                "batch_reference": batch_ref,
+                "description": f"Batch payout {run_date.isoformat()}",
+                "currency": "NGN",
+                "transfers": transfers,
+            }
+        )
+        batch_data = result.get("data") or {}
+        batch_code = batch_data.get("batch_reference") or batch_ref
+        return [
+            {
+                "withdrawal": w,
+                "transfer_code": batch_code,
+                "failed": False,
+                "reason": "",
+            }
+            for w in withdrawals
+        ]
+
+    def fetch_payout_for_reconciliation(self, withdrawal: Any) -> dict[str, Any]:
+        lookup = withdrawal.provider_transfer_ref or withdrawal.provider_transfer_code
+        data = self.verify_transfer(lookup).get("data", {})
+        amount_kobo = data.get("amount_kobo")
+        if amount_kobo is None:
+            amount_kobo = naira_to_kobo(data.get("amount"))
+
+        dest = data.get("destination") or data.get("bank_account") or {}
+        bank_acct = dest.get("bank_account") if isinstance(dest.get("bank_account"), dict) else dest
+        provider_acct = (bank_acct.get("account_number") or bank_acct.get("account") or "").strip()
+        local_acct = withdrawal.destination_account_number
+        recipient_matches = not (local_acct and provider_acct and provider_acct != local_acct)
+        return {
+            "amount_kobo": amount_kobo,
+            "status": data.get("status", ""),
+            "recipient_matches": recipient_matches,
+            "local_recipient": local_acct,
+            "provider_recipient": provider_acct,
+        }
 
     def list_banks(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         params = {"countryCode": (payload or {}).get("country_code", "NG")}

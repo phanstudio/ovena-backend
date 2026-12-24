@@ -30,11 +30,21 @@ class PayoutDestination:
     account_name: str
     paystack_recipient_code: str = ""
 
+    @property
+    def bank_account_number(self) -> str:
+        return self.account_number
+
+    @property
+    def bank_account_name(self) -> str:
+        return self.account_name
+
+    def get_recipient_code(self) -> str:
+        return self.paystack_recipient_code
+
     def is_ready_for(self, provider: str) -> bool:
-        normalized = (provider or "paystack").strip().lower()
-        if normalized == "korapay":
-            return bool(self.bank_code and self.account_number and self.account_name)
-        return bool(self.paystack_recipient_code)
+        from payments.integrations.client import get_payment_client
+
+        return get_payment_client(provider).is_destination_ready(self)
 
 
 # ---------------------------------------------------------------------------
@@ -155,17 +165,15 @@ def resolve_recipient_code(user, role: str) -> str:
 
 
 def resolve_bank_code_for_provider(bank_code: str, provider: str) -> str:
-    """Translate canonical Bank.code to provider-specific code when mapped (e.g. Korapay)."""
+    """Translate canonical Bank.code to provider-specific code when mapped."""
     if not bank_code:
         return ""
-    if (provider or "").strip().lower() != "korapay":
-        return bank_code
     try:
         from payments.models import Bank
 
-        bank = Bank.objects.filter(code=bank_code).only("code", "korapay_code").first()
+        bank = Bank.objects.filter(code=bank_code).first()
         if bank:
-            return bank.get_code_for_provider("korapay")
+            return bank.get_code_for_provider(provider)
     except Exception:
         pass
     return bank_code

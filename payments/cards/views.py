@@ -1,6 +1,6 @@
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
-from payments.integrations.client import client
+from payments.integrations.client import get_payment_client
 from rest_framework.generics import (
     GenericAPIView, ListAPIView
 )
@@ -28,6 +28,7 @@ class SaveCardView(GenericAPIView):
             "card_saving": True,
             "user_id": payer.id
         }
+        paystack_client = get_payment_client("paystack")
         for i in [1_000, 5_000, 10_000]:
             try:
                 payload = {
@@ -35,9 +36,9 @@ class SaveCardView(GenericAPIView):
                     "amount": i,
                     "metadata": self.get_metadata(data, request),
                     "channel": "card",
-                    "callback_url": "https://ovena-backend-production.up.railway.app/api/payments/paystack/callback/",
+                    "callback_url": paystack_client.get_callback_url(),
                 }
-                data = client.initialize_transaction(payload).get("data", {})
+                data = paystack_client.initialize_transaction(payload).get("data", {})
                 return Response({"data": data})
             except Exception as e:
                 print(str(e))
