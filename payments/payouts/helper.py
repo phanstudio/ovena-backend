@@ -1,9 +1,7 @@
-
 from __future__ import annotations
 import logging
 from django.db.models import Sum
 
-from payments.integrations.paystack.client import PaystackClient
 from payments.models import User, Withdrawal
 from payments.payouts.constants import (
     MINIMUM_BY_ROLE
@@ -20,8 +18,6 @@ STRATEGY_BATCH = Withdrawal.STRATEGY_BATCH
 STRATEGY_REALTIME = Withdrawal.STRATEGY_REALTIME
 
 LEDGER_WITHDRAWAL_ROLES = frozenset(MINIMUM_BY_ROLE.keys())
-
-paystack_client = PaystackClient()
 
 
 # ---------------------------------------------------------------------------

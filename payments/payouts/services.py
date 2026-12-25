@@ -25,8 +25,10 @@ from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
 
-from payments.integrations.paystack.client import PaystackClient
-from payments.integrations.paystack.errors import PaystackAPIError, PaystackRequestError
+from payments.integrations.client import get_payment_client
+from payments.integrations.config import get_active_payout_provider
+from payments.integrations.korapay.errors import KorapayAPIError
+from payments.integrations.paystack.errors import PaystackAPIError
 from payments.models import User, Withdrawal
 from payments.models import UserAccount
 from payments.observability.metrics import increment
@@ -42,7 +44,7 @@ from accounts.services.security_guards import (
 
 # New: eligibility dispatcher and bridge
 from payments.eligibility import WithdrawalDecision, evaluate_eligibility
-from payments.payouts.bridge import resolve_recipient_code
+from payments.payouts.bridge import resolve_payout_destination, resolve_recipient_code
 from payments.payouts.constants import (
     MINIMUM_BY_ROLE
 )
@@ -63,8 +65,6 @@ STRATEGY_BATCH = Withdrawal.STRATEGY_BATCH
 STRATEGY_REALTIME = Withdrawal.STRATEGY_REALTIME
 
 LEDGER_WITHDRAWAL_ROLES = frozenset(MINIMUM_BY_ROLE.keys())
-
-paystack_client = PaystackClient()
 
 # ---------------------------------------------------------------------------
 # Balance summary (unchanged)
@@ -173,10 +173,13 @@ def create_withdrawal_request(
         )
         raise ValueError(f"Withdrawal eligibility failed: {decision.checks}")
 
-    # Validate recipient code BEFORE creating ledger hold
-    recipient_code = resolve_recipient_code(user, ledger_role)
-    if not recipient_code:
-        raise ValueError(f"No payout recipient code configured for user {user.id} ({ledger_role})")
+    # Validate payout destination BEFORE creating ledger hold
+    active_provider = get_active_payout_provider()
+    destination = resolve_payout_destination(user, ledger_role, provider=active_provider)
+    if not destination or not destination.is_ready_for(active_provider):
+        raise ValueError(
+            f"No payout destination configured for user {user.id} ({ledger_role}) on provider '{active_provider}'"
+        )
 
     # Ledger hold
     hold_entry = _create_ledger_entry(
@@ -193,8 +196,12 @@ def create_withdrawal_request(
         amount=amount_kobo,
         status="pending_batch",
         strategy=strategy_value,
+        provider=active_provider,
         idempotency_key=idempotency_key,
-        paystack_recipient_code=recipient_code,
+        paystack_recipient_code=destination.paystack_recipient_code,
+        destination_bank_code=destination.bank_code,
+        destination_account_number=destination.account_number,
+        destination_account_name=destination.account_name,
         ledger_entry=hold_entry,
     )
 
@@ -221,8 +228,11 @@ def _claim_for_payout(withdrawal_id) -> Withdrawal | None:
             return None
         w.status = "processing"
         w.processed_at = timezone.now()
-        w.paystack_transfer_ref = w.paystack_transfer_ref or f"wd_{w.id.hex}"
-        w.save(update_fields=["status", "processed_at", "paystack_transfer_ref"])
+        ref = w.provider_transfer_ref or w.paystack_transfer_ref or f"wd_{w.id.hex}"
+        w.provider_transfer_ref = ref
+        if w.provider == Withdrawal.PROVIDER_PAYSTACK:
+            w.paystack_transfer_ref = ref
+        w.save(update_fields=["status", "processed_at", "provider_transfer_ref", "paystack_transfer_ref"])
         return w
 
 
@@ -241,42 +251,40 @@ def execute_realtime(withdrawal: Withdrawal):
         flag_withdrawal(w, reason=reason, failed_entry_ids=failed_ids)
         return w
 
+    transfer_ref = w.provider_transfer_ref or w.paystack_transfer_ref
     logger.info(
         "payments.withdrawal.realtime.start",
         extra={
             "idempotency_key": w.idempotency_key or "",
             "withdrawal_id": str(w.id),
-            "provider_ref": w.paystack_transfer_ref,
+            "provider": w.provider,
+            "provider_ref": transfer_ref,
         },
     )
 
-    payload = {
-        "source": "balance",
-        "amount": int(w.amount),
-        "recipient": w.paystack_recipient_code,
-        "reference": w.paystack_transfer_ref,
-        "reason": f"Withdrawal {w.id}",
-    }
-
+    gateway_client = get_payment_client(w.provider)
     try:
-        result = paystack_client.initiate_transfer(payload).get("data", {})
-        w.paystack_transfer_code = result.get("transfer_code", "")
-        w.save(update_fields=["paystack_transfer_code"])
+        transfer_code = gateway_client.execute_realtime_payout(w)
+        w.provider_transfer_code = transfer_code
+        if w.provider == Withdrawal.PROVIDER_PAYSTACK:
+            w.paystack_transfer_code = transfer_code
+        w.save(update_fields=["provider_transfer_code", "paystack_transfer_code"])
         logger.info(
             "payments.withdrawal.realtime.accepted",
             extra={
                 "idempotency_key": w.idempotency_key or "",
                 "withdrawal_id": str(w.id),
-                "provider_ref": w.paystack_transfer_ref,
-                "transfer_code": w.paystack_transfer_code,
+                "provider": w.provider,
+                "provider_ref": transfer_ref,
+                "transfer_code": transfer_code,
             },
         )
         return w
-    except PaystackAPIError as exc:
+    except (PaystackAPIError, KorapayAPIError) as exc:
         # Definite rejection (4xx, rejected account/recipient): fail and refund
         logger.warning(
             "payments.withdrawal.realtime.rejected",
-            extra={"withdrawal_id": str(w.id), "error": str(exc)},
+            extra={"withdrawal_id": str(w.id), "provider": w.provider, "error": str(exc)},
         )
         mark_withdrawal_failed(w, str(exc))
         return Withdrawal.objects.get(id=w.id)
@@ -284,7 +292,7 @@ def execute_realtime(withdrawal: Withdrawal):
         # Network timeout / 5xx: unknown outcome, leave processing for reconcile to verify by reference
         logger.exception(
             "payments.withdrawal.realtime.outcome_unknown",
-            extra={"withdrawal_id": str(w.id), "error": str(exc)},
+            extra={"withdrawal_id": str(w.id), "provider": w.provider, "error": str(exc)},
         )
         return Withdrawal.objects.get(id=w.id)
 
@@ -296,6 +304,7 @@ def execute_batch(batch_date: date | None = None) -> dict:
         pending = list(
             Withdrawal.objects.select_for_update(skip_locked=True)
             .filter(status="pending_batch", strategy=STRATEGY_BATCH, is_flagged=False)
+            .select_related("user")
             .order_by("requested_at")
         )
         if not pending:
@@ -319,47 +328,54 @@ def execute_batch(batch_date: date | None = None) -> dict:
             withdrawal.status = "processing"
             withdrawal.batch_date = run_date
             withdrawal.processed_at = timezone.now()
-            withdrawal.paystack_transfer_ref = withdrawal.paystack_transfer_ref or f"wd_{withdrawal.id.hex}"
-            withdrawal.save(update_fields=["status", "batch_date", "processed_at", "paystack_transfer_ref"])
+            ref = withdrawal.provider_transfer_ref or withdrawal.paystack_transfer_ref or f"wd_{withdrawal.id.hex}"
+            withdrawal.provider_transfer_ref = ref
+            if withdrawal.provider == Withdrawal.PROVIDER_PAYSTACK:
+                withdrawal.paystack_transfer_ref = ref
+            withdrawal.save(
+                update_fields=["status", "batch_date", "processed_at", "provider_transfer_ref", "paystack_transfer_ref"]
+            )
             valid_pending.append(withdrawal)
 
     if not valid_pending:
         logger.warning("payments.withdrawal.batch.no_valid_transfers", extra={"batch_date": run_date.isoformat()})
         return {"batch_date": str(run_date), "count": 0, "queued": 0}
 
-    transfers = [
-        {
-            "amount": int(w.amount),
-            "recipient": w.paystack_recipient_code,
-            "reference": w.paystack_transfer_ref,
-            "reason": f"Batch payout {run_date.isoformat()}",
-        }
-        for w in valid_pending
-    ]
-
-    try:
-        result = paystack_client.bulk_transfer({"currency": "NGN", "transfers": transfers})
-        payloads = result.get("data", [])
-    except Exception as exc:
-        logger.exception("payments.withdrawal.batch.transfer_failed", extra={"count": len(valid_pending)})
-        return {"batch_date": str(run_date), "count": len(valid_pending), "queued": 0, "error": str(exc)}
-
-    response_map = {
-        row.get("reference"): row
-        for row in payloads
-        if isinstance(row, dict) and row.get("reference")
-    }
-
+    grouped: dict[str, list[Withdrawal]] = {}
     for w in valid_pending:
-        row = response_map.get(w.paystack_transfer_ref)
-        if row:
-            w.paystack_transfer_code = row.get("transfer_code", "")
-            w.save(update_fields=["paystack_transfer_code"])
-            status_str = (row.get("status") or "").lower().strip()
-            if status_str in ("failed", "rejected"):
-                mark_withdrawal_failed(w, row.get("reason") or "Paystack bulk transfer item rejected")
+        grouped.setdefault(w.provider or Withdrawal.PROVIDER_PAYSTACK, []).append(w)
 
-    return {"batch_date": str(run_date), "count": len(valid_pending), "queued": len(valid_pending)}
+    total_queued = 0
+    errors: dict[str, str] = {}
+
+    for provider_name, group_items in grouped.items():
+        gateway_client = get_payment_client(provider_name)
+        try:
+            outcomes = gateway_client.execute_batch_payout(group_items, run_date)
+        except Exception as exc:
+            logger.exception(
+                "payments.withdrawal.batch.transfer_failed",
+                extra={"provider": provider_name, "count": len(group_items)},
+            )
+            errors[provider_name] = str(exc)
+            continue
+
+        for item in outcomes:
+            w = item["withdrawal"]
+            code = item.get("transfer_code", "")
+            if code:
+                w.provider_transfer_code = code
+                if w.provider == Withdrawal.PROVIDER_PAYSTACK:
+                    w.paystack_transfer_code = code
+                w.save(update_fields=["provider_transfer_code", "paystack_transfer_code"])
+            if item.get("failed"):
+                mark_withdrawal_failed(w, item.get("reason") or f"{provider_name} bulk transfer item rejected")
+        total_queued += len(group_items)
+
+    response = {"batch_date": str(run_date), "count": len(valid_pending), "queued": total_queued}
+    if errors:
+        response["error"] = "; ".join(f"{k}: {v}" for k, v in errors.items())
+    return response
 
 
 @transaction.atomic

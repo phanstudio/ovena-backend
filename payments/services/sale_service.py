@@ -4,6 +4,7 @@ sale_service.py - initialize payment, complete service, process refund
 import logging
 import uuid
 
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from payments.models import Sale, User, ResponsibleParty
@@ -13,20 +14,38 @@ from payments.services.split_calculator import (
     load_split_config,
     reverse_ledger_entries,
 )
-from payments.integrations.paystack.client import PaystackClient
+from payments.integrations.client import get_payment_client
+from payments.integrations.config import (
+    SUPPORTED_PROVIDERS,
+    get_active_checkout_provider,
+    is_provider_configured,
+)
 from referrals.services import referred_by
 from accounts.services.penalties import record_sales_penalty
 
 logger = logging.getLogger(__name__)
-paystack_client = PaystackClient()
+
 
 @transaction.atomic
-def initialize_sale(payer_id, driver_id, business_owner_id, amount_kobo, metadata=None):
+def initialize_sale(
+    payer_id,
+    driver_id,
+    business_owner_id,
+    amount_kobo,
+    metadata=None,
+    provider: str | None = None,
+):
     """
     STEP 1: User is about to pay.
-    Creates Paystack payment link + pending Sale record.
+    Creates gateway payment link (Paystack or Korapay) + pending Sale record.
     Returns payment URL to redirect the user to.
     """
+    active_provider = (provider or get_active_checkout_provider()).strip().lower()
+    if active_provider not in SUPPORTED_PROVIDERS:
+        raise ValueError(f"Unsupported payment provider: {active_provider}")
+    if not is_provider_configured(active_provider):
+        raise ValueError(f"Payment provider '{active_provider}' is not configured.")
+
     payer = User.objects.get(id=payer_id)
     driver = User.objects.get(id=driver_id) if driver_id else None
     business_owner = User.objects.get(id=business_owner_id)
@@ -37,6 +56,8 @@ def initialize_sale(payer_id, driver_id, business_owner_id, amount_kobo, metadat
     split = calculate_split(amount_kobo, bool(referral_user), config, metadata=metadata or {})
 
     sale_ref = f"SALE_{uuid.uuid4().hex[:12].upper()}"
+
+    gateway_client = get_payment_client(active_provider)
 
     payload = {
         "email": payer.email,
@@ -50,12 +71,15 @@ def initialize_sale(payer_id, driver_id, business_owner_id, amount_kobo, metadat
             "split_breakdown": split,
             **(metadata or {}),
         },
-        "callback_url": "https://ovena-backend-production.up.railway.app/api/payments/paystack/callback/",
+        "callback_url": gateway_client.get_callback_url(),
     }
-    data = paystack_client.initialize_transaction(payload).get("data", {})
+    data = gateway_client.initialize_transaction(payload).get("data", {})
+
+    gateway_ref = data.get("reference", sale_ref)
 
     metadata_snapshot = {
         **(metadata or {}),
+        "payment_provider": active_provider,
         "split_inputs": split.get("inputs", {}),
         "split_policy": split.get("policy", {}),
         "split_amounts": split.get("amounts", {}),
@@ -66,7 +90,8 @@ def initialize_sale(payer_id, driver_id, business_owner_id, amount_kobo, metadat
 
     sale = Sale.objects.create(
         reference=sale_ref,
-        paystack_reference=data.get("reference", sale_ref),
+        paystack_reference=gateway_ref if active_provider == Sale.SOURCE_PAYSTACK else None,
+        provider_reference=gateway_ref,
         paystack_access_code=data.get("access_code", ""),
         payer=payer,
         driver=driver,
@@ -76,13 +101,14 @@ def initialize_sale(payer_id, driver_id, business_owner_id, amount_kobo, metadat
         status="pending",
         split_snapshot=split,
         metadata=metadata_snapshot,
-        payment_source=Sale.SOURCE_PAYSTACK,
+        payment_source=active_provider,
     )
 
     return {
         "sale_id": str(sale.id),
         "reference": sale_ref,
-        "payment_url": data.get("authorization_url", ""),
+        "provider": active_provider,
+        "payment_url": data.get("authorization_url") or data.get("checkout_url", ""),
         "amount_ngn": amount_kobo / 100,
         "split_preview": {k: f"NGN {v/100:.2f}" for k, v in split["amounts"].items()},
     }

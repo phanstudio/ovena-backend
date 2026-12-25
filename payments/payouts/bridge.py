@@ -14,12 +14,37 @@ Everything else is an implementation detail of this module.
 """
 
 import logging
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from payments.models.accounts import AbstractPayoutAccount
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class PayoutDestination:
+    bank_code: str
+    account_number: str
+    account_name: str
+    paystack_recipient_code: str = ""
+
+    @property
+    def bank_account_number(self) -> str:
+        return self.account_number
+
+    @property
+    def bank_account_name(self) -> str:
+        return self.account_name
+
+    def get_recipient_code(self) -> str:
+        return self.paystack_recipient_code
+
+    def is_ready_for(self, provider: str) -> bool:
+        from payments.integrations.client import get_payment_client
+
+        return get_payment_client(provider).is_destination_ready(self)
 
 
 # ---------------------------------------------------------------------------
@@ -132,15 +157,40 @@ def resolve_payout_account(user, role: str) -> "AbstractPayoutAccount | None":
 def resolve_recipient_code(user, role: str) -> str:
     """
     Return the Paystack recipient code for this user+role, or empty string.
-
-    This is the only thing create_withdrawal_request needs from the bridge.
-    The string is snapshotted onto the Withdrawal row at creation time so
-    the pipeline never has to re-resolve it later.
     """
     account = resolve_payout_account(user, role)
     if account is None:
         return ""
     return account.get_recipient_code()
+
+
+def resolve_bank_code_for_provider(bank_code: str, provider: str) -> str:
+    """Translate canonical Bank.code to provider-specific code when mapped."""
+    if not bank_code:
+        return ""
+    try:
+        from payments.models import Bank
+
+        bank = Bank.objects.filter(code=bank_code).first()
+        if bank:
+            return bank.get_code_for_provider(provider)
+    except Exception:
+        pass
+    return bank_code
+
+
+def resolve_payout_destination(user, role: str, provider: str = "paystack") -> PayoutDestination | None:
+    """Resolve full bank + recipient destination for any payout provider."""
+    account = resolve_payout_account(user, role)
+    if account is None:
+        return None
+    bank_code = resolve_bank_code_for_provider(getattr(account, "bank_code", "") or "", provider)
+    return PayoutDestination(
+        bank_code=bank_code,
+        account_number=getattr(account, "bank_account_number", "") or "",
+        account_name=getattr(account, "bank_account_name", "") or "",
+        paystack_recipient_code=account.get_recipient_code() or "",
+    )
 
 
 def purge_rogue_user_accounts() -> int:

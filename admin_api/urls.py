@@ -79,6 +79,7 @@ urlpatterns = [
 
     # system settings
     path("settings/", views.AdminSystemSettingsView.as_view(), name="admin-system-settings"),
+    path("payments/gateways/", views.AdminPaymentGatewayConfigView.as_view(), name="admin-payment-gateways"),
 
     # banks
     path("banks/sync/", pay_views.SyncBanks.as_view(), name="list-banks"),

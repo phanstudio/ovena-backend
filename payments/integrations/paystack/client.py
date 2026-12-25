@@ -6,10 +6,11 @@ from django.conf import settings
 from paystackapi.paystack import Paystack
 import requests
 
+from payments.integrations.base import BasePaymentClient
 from payments.integrations.paystack.errors import PaystackAPIError, PaystackRequestError
 
 
-class PaystackClient:
+class PaystackClient(BasePaymentClient):
     """
     Wrapper around the official/third-party `paystackapi` client.
 
@@ -17,11 +18,17 @@ class PaystackClient:
     request/response handling to the battle-tested SDK.
     """
 
+    provider_name = "paystack"
+    requires_transfer_recipient = True
+
     def __init__(self, secret_key: str | None = None, timeout: int = 20):
         # timeout kept for API compatibility, but handled by the SDK internally.
         self.secret_key = secret_key or getattr(settings, "PAYSTACK_SECRET_KEY", "")
         self.timeout = timeout
         self._client = Paystack(secret_key=self.secret_key)
+
+    def get_callback_url(self) -> str:
+        return getattr(settings, "PAYSTACK_CALLBACK_URL", "")
 
     def _call(self, method: Callable[..., dict[str, Any]], payload: dict[str, Any] | None = None) -> dict[str, Any]:
         # try:
@@ -53,7 +60,6 @@ class PaystackClient:
         return self._call(self._client.transaction.initialize, payload)
 
     def refund(self, payload: dict[str, Any]) -> dict[str, Any]:
-        # self._client.transaction.refund # fix refund
         return self._call(self._client.refund.create, payload)
 
     def create_transfer_recipient(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -63,7 +69,6 @@ class PaystackClient:
         return self._call(self._client.transfer.initiate, payload)
 
     def bulk_transfer(self, payload: dict[str, Any]) -> dict[str, Any]:
-        # self._client.transfer.bulk # was here before
         return self._call(self._client.transfer.initiate_bulk_transfer, payload)
 
     def verify_transfer(self, reference: str) -> dict[str, Any]:
@@ -78,15 +83,71 @@ class PaystackClient:
             return self._call(self._client.transfer.fetch, {"id_or_code": transfer_code})
         except Exception:
             return self._call(self._client.transfer.verify, {"reference": transfer_code})
+
+    def execute_realtime_payout(self, withdrawal: Any) -> str:
+        transfer_ref = withdrawal.provider_transfer_ref or withdrawal.paystack_transfer_ref
+        payload = {
+            "source": "balance",
+            "amount": int(withdrawal.amount),
+            "recipient": withdrawal.paystack_recipient_code,
+            "reference": transfer_ref,
+            "reason": f"Withdrawal {withdrawal.id}",
+        }
+        result = self.initiate_transfer(payload).get("data", {})
+        return result.get("transfer_code", "")
+
+    def execute_batch_payout(self, withdrawals: list[Any], run_date) -> list[dict[str, Any]]:
+        transfers = [
+            {
+                "amount": int(w.amount),
+                "recipient": w.paystack_recipient_code,
+                "reference": w.provider_transfer_ref or w.paystack_transfer_ref,
+                "reason": f"Batch payout {run_date.isoformat()}",
+            }
+            for w in withdrawals
+        ]
+        result = self.bulk_transfer({"currency": "NGN", "transfers": transfers})
+        payloads = result.get("data", [])
+        response_map = {
+            row.get("reference"): row
+            for row in payloads
+            if isinstance(row, dict) and row.get("reference")
+        }
+        outcomes = []
+        for w in withdrawals:
+            ref = w.provider_transfer_ref or w.paystack_transfer_ref
+            row = response_map.get(ref) or {}
+            status_str = (row.get("status") or "").lower().strip()
+            outcomes.append(
+                {
+                    "withdrawal": w,
+                    "transfer_code": row.get("transfer_code", ""),
+                    "failed": status_str in ("failed", "rejected"),
+                    "reason": row.get("reason") or "Paystack bulk transfer item rejected",
+                }
+            )
+        return outcomes
+
+    def fetch_payout_for_reconciliation(self, withdrawal: Any) -> dict[str, Any]:
+        lookup = withdrawal.paystack_transfer_code or withdrawal.paystack_transfer_ref
+        ps = self.fetch_transfer(lookup).get("data", {})
+        ps_recipient = (ps.get("recipient") or {}).get("recipient_code", "")
+        return {
+            "amount_kobo": ps.get("amount"),
+            "status": ps.get("status", ""),
+            "recipient_matches": ps_recipient == withdrawal.paystack_recipient_code,
+            "local_recipient": withdrawal.paystack_recipient_code,
+            "provider_recipient": ps_recipient,
+        }
     
     def verfy_bvn_match(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self._call(self._client.verification.verify_bvn_match, payload)
     
     def verfy_bvn(self, bvn: str) -> dict[str, Any]:
         return self._call(self._client.verification.verify_bvn, {"bvn": bvn})
-    
-    def verfy_account(self, payload: dict[str, Any]) ->  dict[str, Any]:
-        return self._call(self._client.verification.verify_account, payload) 
+
+    def verify_account(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._call(self._client.verification.verify_account, payload)
     
     def create_customer(self, payload: dict[str, Any]) ->  dict[str, Any]:
         """
@@ -189,9 +250,3 @@ class PaystackClient:
             currency (str): Any of NGN, USD, GHS or ZAR
         """
         return self._call(self._client.misc.list_banks, payload)
-
-    # def newone(self):
-    #     # self._call
-    #     self._client.customer.get()
-    #     # self._call(self._client.misc.list_banks)
-    #     self._client.transaction.verify()

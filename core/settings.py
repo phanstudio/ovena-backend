@@ -150,8 +150,33 @@ DEFAULT_PAYMENT_EMAIL= env("DEFAULT_EMAIL")
 BRANCH_CONFIRMATION_TIMEOUT = 300  # minutes
 PAYMENT_TIMEOUT = 300  # minutes
 
-# paystack
-PAYSTACK_SECRET_KEY = env("PAYSTACK_SECRET_KEY") # correct change later
+# Payment Providers
+PAYSTACK_SECRET_KEY = env("PAYSTACK_SECRET_KEY", default="") # correct change later
+PAYSTACK_PUBLIC_KEY = env("PAYSTACK_PUBLIC_KEY", default="")
+PAYSTACK_CALLBACK_URL = env(
+    "PAYSTACK_CALLBACK_URL",
+    default="https://ovena-backend-production.up.railway.app/api/payments/paystack/callback/",
+)
+PAYSTACK_WEBHOOK_URL = env(
+    "PAYSTACK_WEBHOOK_URL",
+    default="https://ovena-backend-production.up.railway.app/api/webhooks/paystack/",
+)
+
+KORAPAY_SECRET_KEY = env("KORAPAY_SECRET_KEY", default="")
+KORAPAY_PUBLIC_KEY = env("KORAPAY_PUBLIC_KEY", default="")
+KORAPAY_ENCRYPTION_KEY = env("KORAPAY_ENCRYPTION_KEY", default="")
+KORAPAY_BASE_URL = env("KORAPAY_BASE_URL", default="https://api.korapay.com/merchant/api/v1")
+KORAPAY_CALLBACK_URL = env(
+    "KORAPAY_CALLBACK_URL",
+    default="https://ovena-backend-production.up.railway.app/api/payments/korapay/callback/",
+)
+# Optional per-transaction override; leave blank to use the Webhook URL set in Korapay Dashboard
+KORAPAY_WEBHOOK_URL = env("KORAPAY_WEBHOOK_URL", default="")
+
+# Default provider routing (can be overridden at runtime via PlatformConfig)
+PAYMENT_CHECKOUT_PROVIDER = env("PAYMENT_CHECKOUT_PROVIDER", default="paystack")
+PAYMENT_PAYOUT_PROVIDER = env("PAYMENT_PAYOUT_PROVIDER", default="paystack")
+
 LEDGER_HASH_SALT    = env("LEDGER_HASH_SALT") # all of these failed even with no salt
 
 MIN_WITHDRAWAL_DRIVER   = 100000   # ₦1,000 in kobo # same here

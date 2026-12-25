@@ -86,7 +86,9 @@ class WithdrawalEligibilityEvaluator:
     # ------------------------------------------------------------------
 
     def check_recipient_ready(self, account) -> bool:
-        return bool(account and account.get_recipient_code())
+        from payments.integrations.client import get_payment_client
+
+        return get_payment_client(purpose="payout").is_destination_ready(account)
 
     def check_cooldown(self) -> bool:
         last = (

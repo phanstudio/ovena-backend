@@ -11,7 +11,7 @@ from .serializers import (
     SubscriptionSerializer, InvoiceSerializer, PlanSerializer, PlanCreateSerializer,
     PlanWithFeaturesSerializer, FeatureSerializer, SubscriptionCreateSerializer
 )
-from payments.integrations.client import client
+from payments.integrations.client import get_payment_client
 from admin_api.views import BaseAppAdminAPIView
 from business_api.views import BaseBuisAdminAPIView
 from rest_framework.generics import (
@@ -59,7 +59,7 @@ class CreateSubscriptionView(GenericAPIView):
         try:
             customer_code = self.get_customer_code(request)
             if not customer_code:
-                customer_resp = client.create_customer( # use get customer profile for the names
+                customer_resp = get_payment_client(purpose="subscriptions").create_customer( # use get customer profile for the names
                     self.get_user_info(request)
                 )
                 customer_code = customer_resp["data"]["customer_code"]
@@ -76,7 +76,7 @@ class CreateSubscriptionView(GenericAPIView):
             "plan_id": plan.id,
         }
         try:
-            sub_resp = client.create_subscription(
+            sub_resp = get_payment_client(purpose="subscriptions").create_subscription(
                 {
                     "customer":customer_code,
                     "plan":plan.paystack_plan_code,
@@ -115,7 +115,7 @@ class CancelSubscriptionView(GenericAPIView):
 
         # Cancel at Paystack (optional but recommended)
         try:
-            client.disable_subscription({"code": sub.paystack_subscription_code})
+            get_payment_client(purpose="subscriptions").disable_subscription({"code": sub.paystack_subscription_code})
         except Exception as e:
             # Log error but still deactivate locally
             logger.error("Failed to disable Paystack subscription %s: %s", 
@@ -231,7 +231,8 @@ class RetryInvoicePaymentView(GenericAPIView):
 
         try:
             # Fetch current subscription status from Paystack
-            paystack_sub = client.fetch_subscription(subscription.paystack_subscription_code)
+            sub_client = get_payment_client(purpose="subscriptions")
+            paystack_sub = sub_client.fetch_subscription(subscription.paystack_subscription_code)
             paystack_status = paystack_sub["data"]["status"]
         except Exception as e:
             return Response({"error": f"Could not fetch subscription status: {e}"}, status=502)
@@ -239,10 +240,10 @@ class RetryInvoicePaymentView(GenericAPIView):
         try:
             if paystack_status in ("active", "attention"):
                 # Subscription still alive at Paystack — just pay the outstanding invoice
-                resp = client.initialize_transaction({
+                resp = sub_client.initialize_transaction({
                     "email": request.user.email,
                     "amount": invoice.amount,
-                    "callback_url": settings.PAYSTACK_CALLBACK_URL,
+                    "callback_url": sub_client.get_callback_url(),
                     "metadata": {
                         "invoice_id": str(invoice.id),
                         "subscription_code": subscription.paystack_subscription_code,
@@ -252,11 +253,11 @@ class RetryInvoicePaymentView(GenericAPIView):
             else:
                 # Subscription is cancelled/completed — full re-enroll
                 plan = subscription.plan
-                resp = client.initialize_transaction({
+                resp = sub_client.initialize_transaction({
                     "email": request.user.email,
                     "amount": plan.amount,
                     "plan": plan.paystack_plan_code,
-                    "callback_url": settings.PAYSTACK_CALLBACK_URL,
+                    "callback_url": sub_client.get_callback_url(),
                     "metadata": {
                         "user_id": request.user.id,
                         "plan_id": plan.id,
@@ -279,7 +280,7 @@ class SubscriptionUpdateCardView(GenericAPIView):
             return Response({"error": "No active subscription"}, status=404)
 
         try:
-            resp = client.get_subscription_update_link(sub.paystack_subscription_code)
+            resp = get_payment_client(purpose="subscriptions").get_subscription_update_link(sub.paystack_subscription_code)
             return Response({"update_url": resp["data"]["link"]})
         except Exception as e:
             return Response({"error": str(e)}, status=500)
@@ -355,7 +356,7 @@ class PlanListCreateView(BaseAppAdminAPIView, ListCreateAPIView):
 
         # 3. Create plan on Paystack
         try:
-            paystack_resp = client.create_plan(paystack_payload)
+            paystack_resp = get_payment_client(purpose="subscriptions").create_plan(paystack_payload)
             paystack_plan_code = paystack_resp["data"]["plan_code"]
         except Exception as e:
             return Response(
@@ -409,7 +410,7 @@ class PlanDetailView(BaseAppAdminAPIView, RetrieveUpdateAPIView):
 
         if paystack_payload:
             try:
-                client.update_plan(instance.paystack_plan_code, paystack_payload)
+                get_payment_client(purpose="subscriptions").update_plan(instance.paystack_plan_code, paystack_payload)
             except Exception as e:
                 return Response(
                     {"error": f"Paystack update failed: {str(e)}"},
