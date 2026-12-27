@@ -466,6 +466,7 @@ SPECTACULAR_SETTINGS = {
         "SupportTicketStatusEnum": "support_center.models.SupportTicket.STATUS_CHOICES",
         "ImageAssetStatusEnum": "image.models.ImageAsset.STATUS_CHOICES",
         "ApprovalDecisionStatusEnum": ("approved", "rejected"),
+        "BusinessPinResetStatusEnum": "accounts.models.security.BusinessPinResetRequest.STATUS_CHOICES",
         "WithdrawalStatusEnum": "payments.models.models.Withdrawal.STATUS_CHOICES",
         "WithdrawalStrategyEnum": "payments.models.models.Withdrawal.STRATEGY_CHOICES",
         "BusinessWithdrawalStrategyEnum": ("batch", "realtime"),
