@@ -3,6 +3,8 @@ from collections import defaultdict
 from django.db import IntegrityError
 from django.db.models import Exists, OuterRef
 from django.shortcuts import get_object_or_404
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.generics import (
@@ -57,6 +59,10 @@ ADMIN_TAG_WRITE_ROLES = {
 }
 
 
+@extend_schema(
+    parameters=[TagSuggestionQuerySerializer],
+    responses={200: OpenApiTypes.OBJECT},
+)
 class BusinessTagSuggestionsView(BaseAppAdminAPIView):
     """
     GET /businesses/<business_id>/tag-suggestions/
@@ -65,6 +71,7 @@ class BusinessTagSuggestionsView(BaseAppAdminAPIView):
     tags, in one payload, so the admin can review/edit the whole
     business's categories together.
     """
+    serializer_class = TagSuggestionQuerySerializer
 
     def get(self, request, business_id):
         business = get_object_or_404(Business, pk=business_id)
@@ -164,6 +171,10 @@ class GlobalTagListCreateView(
 GlobalTagCreateView = GlobalTagListCreateView
 
 
+@extend_schema(
+    parameters=[NewTagSuggestionQuerySerializer],
+    responses={200: OpenApiTypes.OBJECT},
+)
 class NewTagSuggestionsView(BaseAppAdminAPIView):
     """
     GET /new-tag-suggestions/?threshold=0.5&min_usage=2&cluster_threshold=0.75
@@ -171,6 +182,7 @@ class NewTagSuggestionsView(BaseAppAdminAPIView):
     Platform-wide gap finder: category names in real use that don't
     match any GlobalTag yet, clustered and ranked by usage.
     """
+    serializer_class = NewTagSuggestionQuerySerializer
 
     def get(self, request):
         query_ser = NewTagSuggestionQuerySerializer(data=request.query_params)
