@@ -1,5 +1,4 @@
 from django.utils import timezone
-from rest_framework.views import APIView
 from rest_framework.generics import GenericAPIView
 from rest_framework.response import Response
 from rest_framework.permissions import AllowAny
@@ -39,9 +38,9 @@ from accounts.services.profiles import (
 @extend_schema(
     responses=OpS.OnboardResponseSerializer,
 )
-class BusinessOnboardingStatusView(APIView):
-    authentication_classes = [CustomBAdminAuth]
-    permission_classes = [IsBusinessAdmin]
+class BusinessOnboardingStatusView(BaseBuisAdminAPIView):
+    allow_suspended = True
+    serializer_class = OpS.OnboardResponseSerializer
     def get(self, request):
         Bstatus:BusinessOnboardStatus = BusinessOnboardStatus.objects.filter(admin=request.user.business_admin).first()
         

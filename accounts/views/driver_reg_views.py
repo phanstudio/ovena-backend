@@ -7,7 +7,7 @@ from rest_framework import status
 from rest_framework.parsers import MultiPartParser, FormParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
-from rest_framework.views import APIView
+from common.views import BaseAuthenticatedAPIView
 from rest_framework.generics import GenericAPIView
 
 from accounts.models import (
@@ -183,12 +183,12 @@ def _guard_already_approved(profile: DriverProfile):
 @extend_schema(
     responses=OnboardingStatusOutputSerializer,
 )
-class OnboardingStatusView(APIView):
+class OnboardingStatusView(BaseAuthenticatedAPIView):
     """
     GET /onboarding/status/
     Returns the driver's overall onboarding progress.
     """
-    permission_classes = [IsAuthenticated]
+    serializer_class = OnboardingStatusOutputSerializer
 
     def get(self, request):
         profile = get_object_or_404(DriverProfile, user=request.user)
