@@ -1,3 +1,4 @@
+from typing import Any
 from rest_framework import serializers
 from phonenumber_field.serializerfields import PhoneNumberField
 from accounts.models import User
@@ -8,24 +9,15 @@ from accounts.models.driver import DriverDocument, DriverVerification
 from payments.models import Withdrawal
 from accounts.serializers import InS
 
-# class UserInfoSerializer(serializers.Serializer):
-#     id = serializers.IntegerField()
-#     name = serializers.CharField()
 
-# class RegisterBAdminResponseSerializer(serializers.Serializer):
-#     message = serializers.CharField()
-#     refresh = serializers.CharField()
-#     access = serializers.CharField()
-#     user = UserInfoSerializer()
-
-# class OnboardResponseSerializer(serializers.Serializer):
-#     onboarding_step = serializers.IntegerField()
-#     is_onboarding_complete = serializers.BooleanField()
-
-class LoginResponseSerializer(serializers.Serializer):
+class AdminLoginResponseSerializer(serializers.Serializer):
     message = serializers.CharField()
     refresh = serializers.CharField()
     access = serializers.CharField()
+
+
+# Backward-compatible alias (kept out of schema collision by distinct class name)
+LoginResponseSerializer = AdminLoginResponseSerializer
 
 
 class AppAdminLoginSerializer(InS.LoginSerializer):
@@ -133,7 +125,7 @@ class AdminUserListSerializer(serializers.ModelSerializer):
         model = User
         fields = ["id", "email", "phone_number", "is_active", "is_staff", "roles"]
 
-    def get_roles(self, obj):
+    def get_roles(self, obj) -> list[str]:
         # Uses the derived roles system (profiles + legacy fallback).
         try:
             return sorted(list(obj.derived_roles))
@@ -191,13 +183,13 @@ class AdminDriverListSerializer(serializers.ModelSerializer):
         creds = self._get_creds(obj)
         return creds.drivers_license if creds else ""
 
-    def get_drivers_license_expiry(self, obj):
+    def get_drivers_license_expiry(self, obj) -> str | None:
         creds = self._get_creds(obj)
         if creds and creds.drivers_license_expiry:
             return creds.drivers_license_expiry.isoformat()
         return None
 
-    def get_is_drivers_license_expired(self, obj):
+    def get_is_drivers_license_expired(self, obj) -> bool | None:
         creds = self._get_creds(obj)
         return creds.is_drivers_license_expired if creds else None
 
@@ -218,7 +210,7 @@ class AdminDriverDetailSerializer(AdminDriverListSerializer):
             "drivers_license_verification",
         ]
 
-    def get_next_of_kin(self, obj):
+    def get_next_of_kin(self, obj) -> dict[str, Any] | None:
         creds = self._get_creds(obj)
         if not creds:
             return None
@@ -227,7 +219,7 @@ class AdminDriverDetailSerializer(AdminDriverListSerializer):
             "phone_number": creds.next_of_kin_phone,
         }
 
-    def get_drivers_license_verification(self, obj):
+    def get_drivers_license_verification(self, obj) -> dict[str, Any] | None:
         ver = next(
             (
                 v
@@ -277,7 +269,7 @@ class AdminBusinessListSerializer(serializers.ModelSerializer):
             "admin_user",
         ]
 
-    def get_admin_user(self, obj):
+    def get_admin_user(self, obj) -> dict[str, Any] | None:
         try:
             admin = obj.admin
         except Exception:
@@ -322,13 +314,13 @@ class AdminWithdrawalSerializer(serializers.ModelSerializer):
             "completed_at",
         ]
 
-    def get_amount_ngn(self, obj):
+    def get_amount_ngn(self, obj) -> float | None:
         try:
             return obj.amount / 100
         except Exception:
             return None
 
-    def get_ledger_role(self, obj):
+    def get_ledger_role(self, obj) -> str:
         try:
             if obj.ledger_entry_id and obj.ledger_entry:
                 return obj.ledger_entry.role

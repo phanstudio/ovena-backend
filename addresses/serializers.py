@@ -22,7 +22,7 @@ class LocationFieldMixin(LocationMixin):
                 return None
         return value
 
-    def get_location(self, obj):
+    def get_location(self, obj) -> dict[str, float] | None:
         return self.parse_point(self.get_point(obj))
 
 class LocationGetSerializer(serializers.Serializer):

@@ -1,3 +1,4 @@
+from datetime import datetime
 from rest_framework import serializers
 
 from menu.models import Order
@@ -48,13 +49,13 @@ class AdminSalesStatementEntrySerializer(serializers.ModelSerializer):
             "sale_status",
         ]
 
-    def get_business_name(self, obj):
+    def get_business_name(self, obj) -> str:
         if obj.branch and obj.branch.business:
             return obj.branch.business.business_name
         return ""
 
-    def get_driver_name(self, obj):
+    def get_driver_name(self, obj) -> str | None:
         return obj.driver.full_name if obj.driver else None
 
-    def get_delivered_at(self, obj):
+    def get_delivered_at(self, obj) -> datetime | None:
         return obj.delivered_at or obj.delivery_verified_at
