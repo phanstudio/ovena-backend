@@ -1,5 +1,5 @@
 from rest_framework.response import Response
-from rest_framework.generics import RetrieveAPIView, ListAPIView, GenericAPIView
+from rest_framework.generics import RetrieveAPIView, ListAPIView
 from django.db import transaction
 from django.db.models import Q
 import logging
@@ -11,32 +11,28 @@ from menu.models import (
     Order
 )
 from menu.pagifications import StandardResultsSetPagination
-from authflow.permissions import IsBusinessAdmin, IsBusinessStaff
-from authflow.authentication import CustomBAdminAuth, CustomBStaffAuth
 from business_api.views import AbstractBuStAdBranchView, BaseBusiStaffAPIView
 from customer_api.serializers import OrderRetrieveSerializer, OrderHistorySerializer
-from common.views import BaseBusinessStaffAPIView as BaseBuisStaffAPIView
+from common.views import (
+    BaseBusinessAdminAPIView,
+    BaseBusinessStaffAPIView,
+    BaseCustomerAPIView,
+)
 
 logger = logging.getLogger(__name__)
 
 
-class BusinessMenuView(GenericAPIView):
-    authentication_classes = [CustomBAdminAuth]
-    permission_classes = [IsBusinessAdmin]
+class _MenuListMixin:
+    serializer_class = OpS.BusinessMenuSerializer
 
     def get_user(self, request):
-        return request.user.business_admin
+        raise NotImplementedError
 
     def get_branch(self, request, user):
-        branch_id = request.query_params.get("branch")
-
-        if branch_id:
-            return Branch.objects.filter(id=branch_id, business=user.business).first()
-
-        return None
+        raise NotImplementedError
 
     def get_business_id(self, user):
-        return user.business_id
+        raise NotImplementedError
 
     def get(self, request):
         user = self.get_user(request)
@@ -56,12 +52,25 @@ class BusinessMenuView(GenericAPIView):
         return Response(serializer.data)
 
 
-class BusinessStaffMenuView(BusinessMenuView):
-    authentication_classes = [CustomBStaffAuth]
-    permission_classes = [IsBusinessStaff]
-
+class BusinessMenuView(_MenuListMixin, BaseBusinessAdminAPIView):
     def get_user(self, request):
-        return request.user.primary_agent
+        return self.get_business_admin(request)
+
+    def get_branch(self, request, user):
+        branch_id = request.query_params.get("branch")
+
+        if branch_id:
+            return Branch.objects.filter(id=branch_id, business=user.business).first()
+
+        return None
+
+    def get_business_id(self, user):
+        return user.business_id
+
+
+class BusinessStaffMenuView(_MenuListMixin, BaseBusinessStaffAPIView):
+    def get_user(self, request):
+        return self.get_business_staff(request)
 
     def get_branch(self, request, user):
         return user.branch
@@ -73,8 +82,9 @@ class BusinessStaffMenuView(BusinessMenuView):
 # branch thing;
 # how to test searching
 class SearchMenuItems(
-    GenericAPIView
+    BaseCustomerAPIView
 ):  # the search should show the restorunt the menu item came from
+    serializer_class = OpS.MenuItemSerializer
     def get(self, request):
         query = request.query_params.get("q", "")  # add is active? and is available
         items = MenuItem.objects.filter(

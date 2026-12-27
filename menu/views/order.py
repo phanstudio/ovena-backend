@@ -1,6 +1,10 @@
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
+from rest_framework import serializers, status
 from rest_framework.response import Response
-from rest_framework import status
 from rest_framework.generics import GenericAPIView
+from common.serializers import EmptySerializer
+from common.views import BaseBusinessStaffAPIView
 from django.shortcuts import get_object_or_404
 from django.conf import settings
 from django.utils import timezone
@@ -145,7 +149,20 @@ def send_thank_you_email(order:Order):
 
 # 'NoneType' object has no attribute 'referrer_profile'
 # update with new system
+class RestaurantOrderActionSerializer(serializers.Serializer):
+    action = serializers.ChoiceField(choices=["accept", "cancel", "made", "pickup", "complete"])
+    order_id = serializers.IntegerField()
+    order_code = serializers.CharField(required=False, allow_blank=True)
+
+
+class DriverOrderActionSerializer(serializers.Serializer):
+    action = serializers.ChoiceField(choices=["accept", "deliver", "reject"])
+    order_id = serializers.IntegerField()
+    order_code = serializers.CharField(required=False, allow_blank=True)
+
+
 class OrderView(BaseCustomerAPIView):
+    serializer_class = OrderCreateSerializer
     def get_list_queryset(self, request):
         customer = self.get_customer_profile(request)
         return Order.objects.filter(orderer=customer).select_related(
@@ -478,7 +495,9 @@ class PaymentRetryView(BaseCustomerAPIView):
         )
 
 
+@extend_schema(request=None, responses={200: OpenApiTypes.OBJECT})
 class OrderCancelView(BaseCustomerAPIView):
+    serializer_class = EmptySerializer
 
     def patch(self, request, order_id=None, *args, **kwargs):
         """Customer cancels their own order"""
@@ -517,7 +536,9 @@ class OrderCancelView(BaseCustomerAPIView):
         )
 
 
+@extend_schema(responses={200: OpenApiTypes.OBJECT})
 class CurrentActiveOrderView(BaseCustomerAPIView):
+    serializer_class = EmptySerializer
 
     def get(self, request):
         customer = self.get_customer_profile(request)
@@ -547,10 +568,9 @@ class CurrentActiveOrderView(BaseCustomerAPIView):
         return Response({"orders": order_data})
 
 
-class ResturantOrderView(GenericAPIView):
-    authentication_classes = [CustomBStaffAuth]
-    permission_classes = [IsBusinessStaff, IsNotSuspended]
+class ResturantOrderView(BaseBusinessStaffAPIView):
     pagination_class = StandardResultsSetPagination
+    serializer_class = RestaurantOrderActionSerializer
 
     def get_queryset(self):
         user = self.request.user
@@ -825,6 +845,7 @@ class ResturantOrderView(GenericAPIView):
 
 
 class DriverOrderView(BaseDriverAPIView):
+    serializer_class = DriverOrderActionSerializer
 
     def get_queryset(self):
         driver = self.get_driver(self.request)

@@ -1,4 +1,4 @@
-from rest_framework.generics import GenericAPIView
+from common.views import BaseBusinessAdminAPIView
 from rest_framework.response import Response
 from rest_framework import status, serializers as s
 from menu.serializers import InS, OpS
@@ -36,7 +36,7 @@ def get_user_business(user):
         "menus": OpS.IDListSerializer(many=True),
     })}
 )
-class RegisterMenusPhase3View(GenericAPIView):
+class RegisterMenusPhase3View(BaseBusinessAdminAPIView):
     """
     Registers restaurant-level menu structure (Menu -> Categories -> Items -> Variants/Addons)
     AND bootstraps branch catalog via BaseItemAvailability for all BaseItems referenced.
@@ -45,9 +45,8 @@ class RegisterMenusPhase3View(GenericAPIView):
     - BaseItem lookup/creation is scoped to (restaurant, name)
     - Availability rows are created for (branch, base_item) for anything referenced in payload
     """
-    authentication_classes = [CustomBAdminAuth]
-    permission_classes=[IsBusinessAdmin]
-    serializer_class=InS.MenuSerializer
+    allow_suspended = True
+    serializer_class = InS.MenuSerializer
     def post(self, request):
         user = request.user
         try:
@@ -421,7 +420,7 @@ class BatchGenerateUploadURLView(BatchGenerateBusinessURLView):
         "stats": s.DictField(),
     })}
 )
-class UpdateMenusView(GenericAPIView):
+class UpdateMenusView(BaseBusinessAdminAPIView):
     """
     Bulk upsert for Menu → Category → Item → Variant/Addon tree.
 
@@ -441,8 +440,6 @@ class UpdateMenusView(GenericAPIView):
     {id: 5, name: "Dinner"}                        ✓          UPDATE       ✓ (if categories key present)
 
     """
-    authentication_classes = [CustomBAdminAuth]
-    permission_classes = [IsBusinessAdmin]
     serializer_class = InS.UpdateMenuSerializer
 
     def patch(self, request):
