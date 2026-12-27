@@ -38,7 +38,7 @@ class PointsLedgerEntrySerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
-    def get_proof_type(self, obj):
+    def get_proof_type(self, obj) -> str | None:
         return obj.proof_content_type.model if obj.proof_content_type_id else None
 
 

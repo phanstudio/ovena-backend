@@ -105,10 +105,10 @@ REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
         'rest_framework_simplejwt.authentication.JWTAuthentication',
     ),
-    # 'DEFAULT_PERMISSION_CLASSES': (
-    #     'rest_framework.permissions.IsAuthenticated',
-    # ),
-    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    'DEFAULT_PERMISSION_CLASSES': (
+        'rest_framework.permissions.IsAuthenticated',
+    ),
+    "DEFAULT_SCHEMA_CLASS": "core.schema.OvenaAutoSchema",
 }
 
 SIMPLE_JWT = {
@@ -432,6 +432,44 @@ SPECTACULAR_SETTINGS = {
         }
     },
     "SWAGGER_UI_SETTINGS": {"persistAuthorization": True},
+    "ENUM_NAME_OVERRIDES": {
+        "SubscriptionAudienceEnum": (
+            ("customer", "Customer"),
+            ("business", "Business"),
+            ("none", "None"),
+        ),
+        "NotificationAudienceEnum": (
+            "all",
+            "customers",
+            "drivers",
+            "businesses",
+            "business_admins",
+            "business_staff",
+            "admins",
+        ),
+        "BranchComplaintTypeEnum": "ratings.models.base.BranchComplaintType.choices",
+        "DriverComplaintTypeEnum": "ratings.models.base.DriverComplaintType.choices",
+        "BranchDeliveryMethodEnum": (
+            ("instant", "Instant"),
+            ("scheduled", "Scheduled"),
+        ),
+        "PointsEventTypeEnum": "points.models.PointsLedgerEntry.EVENT_CHOICES",
+        "DriverGenderEnum": (
+            ("male", "Male"),
+            ("female", "Female"),
+            ("other", "Other"),
+            ("na", "Prefer not to say"),
+        ),
+        "SupportTicketOwnerRoleEnum": "support_center.models.SupportTicket.OWNER_CHOICES",
+        "CouponScopeEnum": "coupons_discount.models.models.Coupons.SCOPE_CHOICES",
+        "OrderStatusEnum": "menu.models.enums.OrderStatus.choices",
+        "SupportTicketStatusEnum": "support_center.models.SupportTicket.STATUS_CHOICES",
+        "ImageAssetStatusEnum": "image.models.ImageAsset.STATUS_CHOICES",
+        "ApprovalDecisionStatusEnum": ("approved", "rejected"),
+        "WithdrawalStatusEnum": "payments.models.models.Withdrawal.STATUS_CHOICES",
+        "WithdrawalStrategyEnum": "payments.models.models.Withdrawal.STRATEGY_CHOICES",
+        "BusinessWithdrawalStrategyEnum": ("batch", "realtime"),
+    },
 }
 
 # Password validation
