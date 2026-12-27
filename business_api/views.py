@@ -73,7 +73,7 @@ from common.views import (
 from accounts.services.security_guards import set_security_cooldown
 from admin_api.models import AppAdmin
 from common.phone.utils import get_phone_number
-from notifications.services import notify_user
+from notifications.services import notify_app_admins, notify_user
 
 # Backward-compatible aliases for legacy misspelled names
 AbstractBuStAdBranchView = BaseBusinessAgentBranchAPIView
@@ -1195,36 +1195,32 @@ class BusinessPinResetRequestView(BaseBuisAdminAPIView):
         except Exception:
             pass
 
-        # 2. Notify AppAdmins with the verified contact number and call-first instruction
-        admin_roles = [
-            AppAdmin.Role.ADMIN,
-            AppAdmin.Role.OWNER,
-            AppAdmin.Role.SUPERVISOR,
-            AppAdmin.Role.OPERATIONS,
-            AppAdmin.Role.FINANCE,
-        ]
-        for app_admin in AppAdmin.objects.select_related("user").filter(
-            role__in=admin_roles, user__is_active=True
-        ):
-            try:
-                notify_user(
-                    user=app_admin.user,
-                    title="Business PIN Reset Request — Contact Required",
-                    body=(
-                        f"{business.business_name} requested a transaction PIN reset. "
-                        f"Contact the business admin at {contact_phone or 'their registered number'} "
-                        f"first to verify identity before approving."
-                    ),
-                    notification_type="security",
-                    payload={
-                        "request_id": reset_req.id,
-                        "business_id": business.id,
-                        "contact_phone": contact_phone,
-                        "type": "admin_business_pin_reset_review",
-                    },
-                )
-            except Exception:
-                pass
+        # 2. Bulk-notify eligible AppAdmins with the verified contact number and call-first instruction
+        try:
+            notify_app_admins(
+                roles=(
+                    AppAdmin.Role.ADMIN,
+                    AppAdmin.Role.OWNER,
+                    AppAdmin.Role.SUPERVISOR,
+                    AppAdmin.Role.OPERATIONS,
+                    AppAdmin.Role.FINANCE,
+                ),
+                title="Business PIN Reset Request — Contact Required",
+                body=(
+                    f"{business.business_name} requested a transaction PIN reset. "
+                    f"Contact the business admin at {contact_phone or 'their registered number'} "
+                    f"first to verify identity before approving."
+                ),
+                notification_type="security",
+                payload={
+                    "request_id": reset_req.id,
+                    "business_id": business.id,
+                    "contact_phone": contact_phone,
+                    "type": "admin_business_pin_reset_review",
+                },
+            )
+        except Exception:
+            pass
 
         return Response(
             {

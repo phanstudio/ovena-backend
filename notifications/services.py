@@ -169,6 +169,35 @@ def notify_users_bulk(
     return notifications
 
 
+def notify_app_admins(
+    *,
+    title: str,
+    body: str,
+    roles: list[str] | set[str] | tuple[str, ...] | None = None,
+    notification_type: str = Notification.TYPE_GENERIC,
+    payload: dict | None = None,
+    push: bool = True,
+):
+    """
+    Bulk-notify active AppAdmin users (optionally filtered by `roles`).
+    Uses one User query, one bulk_create, and one batched push call.
+    """
+    qs = User.objects.filter(is_active=True, app_admin__isnull=False)
+    if roles is not None:
+        qs = qs.filter(app_admin__role__in=list(roles))
+    users = list(qs.distinct())
+    if not users:
+        return []
+    return notify_users_bulk(
+        users,
+        title=title,
+        body=body,
+        notification_type=notification_type,
+        payload=payload,
+        push=push,
+    )
+
+
 def get_user_notifications_queryset(user):
     return (
         Notification.objects
