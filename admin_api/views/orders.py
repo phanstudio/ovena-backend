@@ -3,8 +3,11 @@ import logging
 from django.db.models import Count
 from django.utils import timezone
 
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
 from rest_framework import generics, status
 from rest_framework.response import Response
+from common.serializers import EmptySerializer
 
 from menu.models import Order, OrderEvent, OrderStatus
 from accounts.models import DriverProfile
@@ -67,8 +70,10 @@ class AdminOrderDetailView(BaseAppAdminAPIView, generics.RetrieveAPIView):
     queryset = Order.objects.select_related('orderer', 'branch', 'driver').prefetch_related('events')
 
 
+@extend_schema(responses={200: OpenApiTypes.OBJECT})
 class AdminDashboardView(BaseAppAdminAPIView):
     """GET /admin/orders/dashboard/ — the counts behind the ops overview."""
+    serializer_class = EmptySerializer
 
     def get(self, request):
         active_counts = (
@@ -113,12 +118,14 @@ class AdminOrderEventsView(BaseAppAdminAPIView, generics.ListAPIView):
         return OrderEvent.objects.filter(order_id=self.kwargs['order_id']).order_by('-timestamp')
 
 
+@extend_schema(responses={200: AdminOrderDetailSerializer})
 class AdminAssignDriverView(BaseAppAdminAPIView):
     """
     POST /admin/orders/<order_id>/assign-driver/  { "driver_id": 42 }
     Emergency manual override — bypasses the normal nearest-driver matching
     in tasks.find_and_assign_driver.
     """
+    serializer_class = AssignDriverSerializer
 
     def post(self, request, order_id):
         serializer = AssignDriverSerializer(data=request.data)
@@ -163,11 +170,13 @@ class AdminAssignDriverView(BaseAppAdminAPIView):
         return Response(AdminOrderDetailSerializer(order).data)
 
 
+@extend_schema(responses={200: AdminOrderDetailSerializer})
 class AdminForceStatusView(BaseAppAdminAPIView):
     """
     POST /admin/orders/<order_id>/force-status/  { "status": "delivered", "reason": "..." }
     Full manual override of order status — always logged, use sparingly.
     """
+    serializer_class = ForceStatusSerializer
 
     def post(self, request, order_id):
         serializer = ForceStatusSerializer(data=request.data)
@@ -209,8 +218,10 @@ class AdminForceStatusView(BaseAppAdminAPIView):
         return Response(AdminOrderDetailSerializer(order).data)
 
 
+@extend_schema(responses={200: AdminOrderDetailSerializer})
 class AdminCancelOrderView(BaseAppAdminAPIView):
     """POST /admin/orders/<order_id>/cancel/  { "reason": "..." } — routes through the normal cancel flow."""
+    serializer_class = CancelOrderSerializer
 
     def post(self, request, order_id):
         serializer = CancelOrderSerializer(data=request.data)

@@ -5,10 +5,11 @@ from django.db.models.functions import Coalesce, TruncDay, TruncWeek, TruncHour
 from django.utils import timezone
 from django.shortcuts import get_object_or_404
 
-from rest_framework import status
+from drf_spectacular.types import OpenApiTypes
+from rest_framework import serializers, status
 from rest_framework.response import Response
-from rest_framework.views import APIView
 from rest_framework.generics import GenericAPIView
+from common.serializers import DetailResponseSerializer, EmptySerializer
 
 from rest_framework.exceptions import PermissionDenied, NotFound
 from rest_framework.pagination import LimitOffsetPagination
@@ -263,6 +264,7 @@ class BranchCreateUpdateView(BaseBuisAdminAPIView):
 
 class BranchListView(BaseBuisAdminAPIView):
     pagination_class = businessLimitOffsetPagination
+    serializer_class = OpS.BranchlistSerializer
 
     def get(self, request):
         buisness_admin = self.get_buisnessadmn(request)
@@ -366,7 +368,9 @@ class StaffListView(BaseBuisAdminAPIView):
         )
 
 
+@extend_schema(responses={204: None})
 class DeleteBranchView(BaseBuisAdminAPIView):
+    serializer_class = EmptySerializer
     def delete(self, request, branch_id):
         buisness_admin = self.get_buisnessadmn(request)
         Branch.objects.filter(id=branch_id, business=buisness_admin.business).delete()
@@ -557,6 +561,7 @@ class BranchOperatingHoursView(AbstractBuStAdBranchView):
 
 # i can add celery to close automatically; #:attention
 class BranchClosedView(AbstractBuStAdBranchView):
+    serializer_class = acInS.BranchClosedSerializer
     # @extend_schema(
     #     responses=acInS.BranchOperatingHoursSerializer,
     #     description="Update branch details."
@@ -595,6 +600,7 @@ class BranchClosedView(AbstractBuStAdBranchView):
 
 
 class BranchClosedAllView(BaseBuisAdminAPIView):
+    serializer_class = acInS.BranchClosedSerializer
     def patch(self, request, *args, **kwargs):
         serializer = acInS.BranchClosedSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -617,6 +623,7 @@ class BranchClosedAllView(BaseBuisAdminAPIView):
 
 
 class RestaurantPaymentView(SendVerifyView):
+    serializer_class = acInS.RestaurantPaymentSerializer
     def get(self, request):
         user = request.user
         try:
@@ -683,9 +690,24 @@ class RestaurantPaymentReceiverView(BaseBuisAdminAPIView):
         return Response({"detail": "Payment info updated."})
 
 
-class BusinessWalletBalanceView(APIView):
-    authentication_classes = [CustomBAdminAuth]
-    permission_classes = [IsBusinessAdmin]
+class BusinessWalletWithdrawalRequestSerializer(serializers.Serializer):
+    amount_kobo = serializers.IntegerField(min_value=1)
+    strategy = serializers.ChoiceField(choices=["batch", "realtime"], required=False)
+    transaction_pin = serializers.CharField(required=False, allow_blank=True)
+
+
+class UpdateBusinessImagesSerializer(serializers.Serializer):
+    business_image = serializers.ImageField(required=False)
+    business_logo = serializers.ImageField(required=False)
+
+
+class BusinessBannerManageSerializer(serializers.Serializer):
+    business_banner = serializers.CharField(required=False, allow_blank=True)
+
+
+@extend_schema(responses={200: OpenApiTypes.OBJECT})
+class BusinessWalletBalanceView(BaseBuisAdminAPIView):
+    serializer_class = EmptySerializer
 
     def get(self, request):
         return Response(
@@ -694,6 +716,7 @@ class BusinessWalletBalanceView(APIView):
 
 
 class BusinessWalletWithdrawalView(BaseBuisAdminAPIView):
+    serializer_class = BusinessWalletWithdrawalRequestSerializer
     def post(self, request):
         business_admin = get_object_or_404(BusinessAdmin, user=request.user)
         amount_kobo = request.data.get("amount_kobo")
@@ -774,7 +797,9 @@ class BusinessWalletWithdrawalView(BaseBuisAdminAPIView):
             return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
 
+@extend_schema(responses={200: OpenApiTypes.OBJECT})
 class BuisnessWithdrawEligibilityView(BaseBuisAdminAPIView):
+    serializer_class = DetailResponseSerializer
     def get(self, request):
         decision = evaluate_eligibility(
             user=request.user,
@@ -791,9 +816,9 @@ class BuisnessWithdrawEligibilityView(BaseBuisAdminAPIView):
         return Response({"detail": "Withdrawal eligibility", "data": payload})
 
 
-class BusinessWalletWithdrawalHistoryView(APIView):
-    authentication_classes = [CustomBAdminAuth]
-    permission_classes = [IsBusinessAdmin]
+@extend_schema(responses={200: OpenApiTypes.OBJECT})
+class BusinessWalletWithdrawalHistoryView(BaseBuisAdminAPIView):
+    serializer_class = EmptySerializer
 
     def get(self, request):
         withdrawals = (
@@ -1152,6 +1177,7 @@ class BusinessTransactionHistoryView(BaseBuisAdminAPIView):
 
 
 class UpdateBusinessImagesView(BaseBuisAdminAPIView, ImageMixin, BulkS3ImageManagedMixin):
+    serializer_class = UpdateBusinessImagesSerializer
     
     def patch(self, request):
         business_admin = self.get_buisnessadmn(request)
@@ -1226,6 +1252,7 @@ class UpdateBusinessImagesView(BaseBuisAdminAPIView, ImageMixin, BulkS3ImageMana
 class BuisnessBannerManageView(BaseBuisAdminAPIView):
     permission_classes = [HasFeature]
     required_feature = ON_BANNER
+    serializer_class = BusinessBannerManageSerializer
 
     def post(self, request):
         business_admin = self.get_buisnessadmn(request)

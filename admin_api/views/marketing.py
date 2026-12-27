@@ -1,3 +1,5 @@
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
 from rest_framework.response import Response
 
 from admin_api.models import AppAdmin
@@ -45,11 +47,16 @@ class _BaseAdminMarketingView(BaseAppAdminAPIView, _AppAdminRoleGuardMixin):
         return Response(payload)
 
 
+@extend_schema(
+    parameters=[ReferralLeaderboardQuerySerializer],
+    responses={200: OpenApiTypes.OBJECT},
+)
 class AdminReferralLeaderboardView(_BaseAdminMarketingView):
     """
     GET /api/admin/marketing/referral-leaderboard/
     Paginated referral leaderboard ranked by clean conversions.
     """
+    serializer_class = ReferralLeaderboardQuerySerializer
 
     def get(self, request):
         self._require_app_admin_roles(request, self.allowed_roles)
@@ -75,11 +82,16 @@ class AdminReferralLeaderboardView(_BaseAdminMarketingView):
         )
 
 
+@extend_schema(
+    parameters=[CampaignPerformanceQuerySerializer],
+    responses={200: OpenApiTypes.OBJECT},
+)
 class AdminCampaignPerformanceView(_BaseAdminMarketingView):
     """
     GET /api/admin/marketing/campaign-performance/
     Company/coupon campaign performance: reach, conversions, rates, revenue, and status.
     """
+    serializer_class = CampaignPerformanceQuerySerializer
 
     def get(self, request):
         self._require_app_admin_roles(request, self.allowed_roles)
@@ -112,11 +124,16 @@ class AdminCampaignPerformanceView(_BaseAdminMarketingView):
         )
 
 
+@extend_schema(
+    parameters=[CouponUsageQuerySerializer],
+    responses={200: OpenApiTypes.OBJECT},
+)
 class AdminCouponUsageView(_BaseAdminMarketingView):
     """
     GET /api/admin/marketing/coupon-usage/
     Paginated coupon usage vs max_uses breakdown.
     """
+    serializer_class = CouponUsageQuerySerializer
 
     def get(self, request):
         self._require_app_admin_roles(request, self.allowed_roles)

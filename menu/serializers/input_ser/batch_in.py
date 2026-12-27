@@ -1,3 +1,4 @@
+from decimal import Decimal
 from rest_framework import serializers
 from menu.models import BaseItemAvailability
 
@@ -40,7 +41,7 @@ class ItemAvailabilityListSerializer(serializers.ModelSerializer):
         model = BaseItemAvailability
         fields = ["id", "name", "price", "is_available"]
 
-    def get_price(self, obj):
+    def get_price(self, obj) -> Decimal | None:
         return obj.effective_price
 
 class ItemAvailabilityUpdateItemSerializer(serializers.Serializer):

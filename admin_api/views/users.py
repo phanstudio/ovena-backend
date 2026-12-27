@@ -2,6 +2,8 @@ import secrets
 import string
 from decimal import Decimal
 from django.db.models import Q
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
 from rest_framework.generics import ListAPIView
 from rest_framework.response import Response
 from rest_framework import status
@@ -52,11 +54,13 @@ class AdminUserListView(BaseAppAdminAPIView, ListAPIView):
         return qs.distinct()
 
 
+@extend_schema(responses={200: OpenApiTypes.OBJECT})
 class AdminUserDetailView(BaseAppAdminAPIView):
     """
     GET /api/admin/users/<user_id>/
     Detailed profile breakdown for a single user across all roles.
     """
+    serializer_class = AdminUserListSerializer
 
     def get(self, request, user_id: int):
         user = User.objects.filter(id=user_id).first()

@@ -1,3 +1,5 @@
+from typing import Any
+from drf_spectacular.utils import extend_schema_serializer
 from rest_framework import serializers
 from ..models import (
     Business, Branch, Menu, MenuCategory, MenuItem,
@@ -179,7 +181,7 @@ class MenuSimpleSerializer(serializers.ModelSerializer):
         model = Menu
         fields = ["id", "name", "items"]
 
-    def get_items(self, obj):
+    def get_items(self, obj) -> list[dict[str, Any]]:
         # Flat list across all categories
         # Uses prefetched data - no extra queries
         result = []
@@ -218,7 +220,7 @@ class BaseWithAddressMixin():
 class BaseWithNearestSerializer(serializers.ModelSerializer, BaseWithAddressMixin):
     nearest_branch = serializers.SerializerMethodField()
     
-    def get_nearest_branch(self, obj):
+    def get_nearest_branch(self, obj) -> dict[str, Any] | None:
         branches_by_id = self.context.get("branches_by_id", {})
         branch: Branch = branches_by_id.get(obj.nearest_branch_id)
         if not branch:
@@ -332,6 +334,7 @@ class BusinessFeaturedSerializer(BaseWithNearestSerializer):
     #     return result
 
 
+@extend_schema_serializer(component_name="PublicBusinessDetail")
 class BusinessDetailSerializer(serializers.ModelSerializer, BaseWithAddressMixin):
     """
     Full detail page serializer. Branch-aware pricing and availability.
@@ -350,14 +353,14 @@ class BusinessDetailSerializer(serializers.ModelSerializer, BaseWithAddressMixin
             "nearest_branch", "menus", #"description",
         ]
 
-    def get_menus(self, obj):
+    def get_menus(self, obj) -> list[dict[str, Any]]:
         return MenuDetailSerializer(
             obj.menus.all(),
             many=True,
             context=self.context  # passes availability_map down
         ).data
 
-    def get_nearest_branch(self, obj):
+    def get_nearest_branch(self, obj) -> dict[str, Any] | None:
         branch:Branch = self.context.get("branch")
         if not branch:
             return None

@@ -1,5 +1,8 @@
 from django.db.models import Sum
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
 from rest_framework.generics import ListAPIView, RetrieveAPIView
+from common.serializers import EmptySerializer
 from rest_framework.response import Response
 from rest_framework.exceptions import NotFound
 
@@ -69,8 +72,10 @@ class AdminWithdrawalDetailView(BaseAppAdminAPIView, RetrieveAPIView):
     lookup_url_kwarg = "withdrawal_id"
 
 
+@extend_schema(request=None, responses={200: OpenApiTypes.OBJECT})
 class AdminWithdrawalRetryView(BaseAppAdminAPIView, _AppAdminRoleGuardMixin):
     """POST /api/admin/withdrawals/<withdrawal_id>/retry/"""
+    serializer_class = EmptySerializer
     allowed_roles = {
         AppAdmin.Role.FINANCE,
         AppAdmin.Role.SUPERVISOR,
@@ -91,8 +96,10 @@ class AdminWithdrawalRetryView(BaseAppAdminAPIView, _AppAdminRoleGuardMixin):
         )
 
 
+@extend_schema(request=None, responses={200: OpenApiTypes.OBJECT})
 class AdminWithdrawalMarkPaidView(BaseAppAdminAPIView, _AppAdminRoleGuardMixin):
     """POST /api/admin/withdrawals/<withdrawal_id>/mark-paid/"""
+    serializer_class = EmptySerializer
     allowed_roles = {
         AppAdmin.Role.FINANCE,
         AppAdmin.Role.SUPERVISOR,
@@ -151,8 +158,10 @@ class AdminWithdrawalMarkFailedView(BaseAppAdminAPIView, _AppAdminRoleGuardMixin
         )
 
 
+@extend_schema(request=None, responses={200: OpenApiTypes.OBJECT})
 class AdminWithdrawalBatchExecuteView(BaseAppAdminAPIView, _AppAdminRoleGuardMixin):
     """POST /api/admin/withdrawals/batch/execute/"""
+    serializer_class = EmptySerializer
     allowed_roles = {AppAdmin.Role.FINANCE, AppAdmin.Role.ADMIN, AppAdmin.Role.OWNER}
 
     def post(self, request):
@@ -161,8 +170,10 @@ class AdminWithdrawalBatchExecuteView(BaseAppAdminAPIView, _AppAdminRoleGuardMix
         return Response({"detail": "Batch payouts execution queued"})
 
 
+@extend_schema(request=None, responses={200: OpenApiTypes.OBJECT})
 class AdminWithdrawalReconcileView(BaseAppAdminAPIView, _AppAdminRoleGuardMixin):
     """POST /api/admin/withdrawals/reconcile/"""
+    serializer_class = EmptySerializer
     allowed_roles = {AppAdmin.Role.FINANCE, AppAdmin.Role.ADMIN, AppAdmin.Role.OWNER}
 
     def post(self, request):

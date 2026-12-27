@@ -1,7 +1,9 @@
 from django.db import transaction
 from django.db.models import Count, Q, Sum
 from django.shortcuts import get_object_or_404
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
+from common.serializers import EmptySerializer
 from rest_framework import status
 from rest_framework.exceptions import NotFound
 from rest_framework.generics import ListAPIView
@@ -294,10 +296,12 @@ class AdminImageBulkDeleteView(BaseAppAdminAPIView, _AppAdminRoleGuardMixin):
         )
 
 
+@extend_schema(responses={200: OpenApiTypes.OBJECT})
 class AdminImageStatsView(BaseAppAdminAPIView):
     """
     GET /api/admin/images/stats/ — Storage counts and byte totals grouped by purpose, bucket, status.
     """
+    serializer_class = EmptySerializer
 
     def get(self, request):
         totals = ImageAsset.objects.aggregate(
