@@ -14,6 +14,9 @@ from .serializers import (
 from payments.integrations.client import get_payment_client
 from admin_api.views import BaseAppAdminAPIView
 from business_api.views import BaseBuisAdminAPIView
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
+from common.serializers import EmptySerializer
 from rest_framework.generics import (
     ListCreateAPIView, RetrieveUpdateAPIView, 
     RetrieveUpdateDestroyAPIView, CreateAPIView, 
@@ -101,8 +104,10 @@ class CreateSubscriptionView(GenericAPIView):
         return Response(data)
 
 
+@extend_schema(request=None, responses={200: OpenApiTypes.OBJECT})
 class CancelSubscriptionView(GenericAPIView):
     permission_classes = [IsAuthenticated]
+    serializer_class = EmptySerializer
 
     @transaction.atomic
     def post(self, request):
@@ -130,6 +135,7 @@ class CancelSubscriptionView(GenericAPIView):
 
 class CurrentSubscriptionView(GenericAPIView):
     permission_classes = [IsAuthenticated]
+    serializer_class = SubscriptionSerializer
 
     def get(self, request):
         """Return the user's active subscription (if any)."""
@@ -143,8 +149,10 @@ class CurrentSubscriptionView(GenericAPIView):
             return Response({"active": False}, status=status.HTTP_200_OK)
 
 
+@extend_schema(responses=InvoiceSerializer(many=True))
 class InvoiceHistoryView(GenericAPIView):
     permission_classes = [IsAuthenticated]
+    serializer_class = InvoiceSerializer
 
     def get(self, request):
         invoices = Invoice.objects.filter(
@@ -214,8 +222,10 @@ class ClientPlanDetailView(RetrieveAPIView):
 #             return Response({"error": str(e)}, status=500)
 
 
+@extend_schema(request=None, responses={200: OpenApiTypes.OBJECT})
 class RetryInvoicePaymentView(GenericAPIView):
     permission_classes = [IsAuthenticated]
+    serializer_class = EmptySerializer
 
     def post(self, request, invoice_id):
         try:
@@ -270,8 +280,10 @@ class RetryInvoicePaymentView(GenericAPIView):
             return Response({"error": str(e)}, status=500)
 
 
+@extend_schema(request=None, responses={200: OpenApiTypes.OBJECT})
 class SubscriptionUpdateCardView(GenericAPIView):
     permission_classes = [IsAuthenticated]
+    serializer_class = EmptySerializer
 
     def post(self, request):
         try:

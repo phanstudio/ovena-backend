@@ -1,3 +1,6 @@
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
+from common.serializers import EmptySerializer
 from common.customer.view import BaseCustomerAPIView
 from rest_framework.response import Response
 from menu.models import Order, OrderEvent, OrderStatus
@@ -33,7 +36,9 @@ from accounts.models import User
 from payments.payouts.tasks import ensure_paystack_recipient_for_user_accounts
 from notifications.services import notify_user
 
+@extend_schema(responses={200: OpenApiTypes.OBJECT})
 class GenerateLinkView(BaseCustomerAPIView):
+    serializer_class = EmptySerializer
     def get(self, request):
         customer = self.get_customer_profile(request)
         if not customer.referral_code:

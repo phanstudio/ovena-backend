@@ -3,8 +3,8 @@ import random
 from django.db import transaction
 from django.db.models import Q, Prefetch
 
+from drf_spectacular.utils import extend_schema
 from rest_framework.response import Response
-from rest_framework.views import APIView
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework import generics, permissions, filters
@@ -87,6 +87,7 @@ class AdminCouponsListView(BaseAppAdminAPIView):
         ?eligable=true
         ?reward=true|false|all
     """
+    serializer_class = CouponSerializer
 
     def get(self, request):
         qs = (
@@ -131,6 +132,7 @@ class CouponWheelGetView(BaseCustomerAPIView):
     removed from the wheel by WheelService.award_coupon_to_user, so whatever
     is in wheel.coupons is safe to display.
     """
+    serializer_class = CouponWheelSerializer
 
     def get(self, request):
         wheel = (
@@ -191,6 +193,7 @@ class AdminCouponWheelDetailView(BaseAppAdminAPIView, generics.RetrieveAPIView):
 # ---------------------------------------------------------------------------
 # we need at add a permission like wheel chance
 
+@extend_schema(request=None, responses={201: UserCouponWalletSerializer})
 class CouponWheelSpinView(BaseCustomerAPIView):
     """
     POST /coupons/wheel/spin/
@@ -209,6 +212,7 @@ class CouponWheelSpinView(BaseCustomerAPIView):
 
     Body: none required.
     """
+    serializer_class = UserCouponWalletSerializer
 
     def post(self, request):
         customer = self.get_customer_profile(request)
