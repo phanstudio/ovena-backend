@@ -29,6 +29,16 @@ urlpatterns = [
         views.BusinessTransactionPinView.as_view(),
         name="business-transaction-pin",
     ),
+    path(
+        "wallet/transaction-pin/reset/request/",
+        views.BusinessPinResetRequestView.as_view(),
+        name="business-transaction-pin-reset-request",
+    ),
+    path(
+        "wallet/transaction-pin/reset/confirm/",
+        views.BusinessPinResetConfirmView.as_view(),
+        name="business-transaction-pin-reset-confirm",
+    ),
     path("payment/", views.RestaurantPaymentView.as_view(), name="business-payment"),
     path(
         "payment/verify/",

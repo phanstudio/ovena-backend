@@ -1,6 +1,7 @@
 from phonenumber_field.serializerfields import PhoneNumberField  # type: ignore
 from rest_framework import serializers
 from accounts.models import User, BusinessAdmin, Business
+from accounts.services.security_guards import validate_pin_format
 
 class AdminUpdateSerializer(serializers.Serializer):
     phone_number = PhoneNumberField(required=False, allow_null=True)
@@ -137,5 +138,24 @@ class RecieverSerializer(serializers.Serializer):
 class DeleteBranchSerializer(serializers.Serializer):
     branch_id = serializers.CharField()
 
+
 class BusinessBannerSearializer(serializers.Serializer):
     banner_info = serializers.CharField()
+
+
+class BusinessPinResetRequestInputSerializer(serializers.Serializer):
+    reason = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class BusinessPinResetConfirmInputSerializer(serializers.Serializer):
+    pin = serializers.CharField()
+    confirm_pin = serializers.CharField()
+
+    def validate_pin(self, value: str) -> str:
+        validate_pin_format(value)
+        return str(value)
+
+    def validate(self, attrs):
+        if str(attrs["pin"]) != str(attrs["confirm_pin"]):
+            raise serializers.ValidationError({"confirm_pin": "PINs do not match."})
+        return attrs
