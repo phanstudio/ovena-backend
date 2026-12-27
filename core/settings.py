@@ -500,14 +500,14 @@ ANYMAIL = {
 }
 
 ## emails
-PRODUCT_NAME = "ovena-delivery"
-WEBSITE_URL = "https://ovena-delivery.com/"
-EMAIL_LOGO_URL = "https://pub-db5f714a040140489df7a6fc1372c2ab.r2.dev/ovena/images/logo%204.png" 
+PRODUCT_NAME = env("PRODUCT_NAME", default="ovena-logistics")
+WEBSITE_URL = env("WEBSITE_URL", default="https://www.ovenalogistics.com/")
+EMAIL_LOGO_URL = env("EMAIL_LOGO_URL", default="https://pub-db5f714a040140489df7a6fc1372c2ab.r2.dev/ovena/images/logo%204.png") 
 
 EMAIL_BRANDING = {
-    "PRODUCT_NAME":  "ovena-delivery",
-    "WEBSITE_URL": "https://ovena-delivery.com/",
-    "LOGO_URL": "https://pub-db5f714a040140489df7a6fc1372c2ab.r2.dev/ovena/images/logo%204.png"
+    "PRODUCT_NAME":  PRODUCT_NAME,
+    "WEBSITE_URL": WEBSITE_URL,
+    "LOGO_URL": EMAIL_LOGO_URL
     # "SUPPORT_EMAIL"
 }
 
