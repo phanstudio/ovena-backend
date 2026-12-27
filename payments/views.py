@@ -29,6 +29,10 @@ from .serializers import (
     WithdrawalHistorySerializer,
     AdminReviewWithdrawalActionSerializer,
 )
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
+from common.serializers import DetailResponseSerializer, EmptySerializer
+from common.views import BasePublicAPIView
 from admin_api.views import BaseAppAdminAPIView
 
 logger = logging.getLogger(__name__)
@@ -76,9 +80,11 @@ class SaleInitializeView(GenericAPIView):
             return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
 
+@extend_schema(request=None, responses={200: OpenApiTypes.OBJECT})
 class SaleCompleteView(GenericAPIView):
     """POST /api/sales/<sale_id>/complete/"""
     permission_classes = [IsAuthenticated]
+    serializer_class = EmptySerializer
 
     def post(self, request, sale_id):
         try:
@@ -278,9 +284,10 @@ class WithdrawalHistoryView(ListAPIView):
         return Withdrawal.objects.filter(user=self.request.user).order_by("-requested_at")
 
 
-class PaystackWebhookView(GenericAPIView):
+@extend_schema(request=OpenApiTypes.OBJECT, responses={200: DetailResponseSerializer})
+class PaystackWebhookView(BasePublicAPIView):
     """POST /api/webhooks/paystack/"""
-    permission_classes = [AllowAny]
+    serializer_class = EmptySerializer
 
     def post(self, request):
         status_code, detail = handle_paystack_webhook(
@@ -341,6 +348,7 @@ def _process_webhook(body):
 
 # Bank views
 class SyncBanks(BaseAppAdminAPIView):
+    serializer_class = DetailResponseSerializer
     def get(self, _request):
         try:
             country = "nigeria"
