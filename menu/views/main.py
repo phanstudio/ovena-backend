@@ -15,11 +15,12 @@
 # # finished
 
 # views.py
-from rest_framework.views import APIView
-from rest_framework.generics import GenericAPIView
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
 from rest_framework.response import Response
 from rest_framework import status
 from rest_framework.pagination import PageNumberPagination
+from common.serializers import EmptySerializer
 from django.contrib.gis.geos import Point
 from django.contrib.gis.db.models.functions import Distance
 from django.db.models import Prefetch, Q
@@ -119,7 +120,9 @@ class AddressDependantMixin(LocationProviderMixin):
 # VIEW
 # ======================================================================
 
+@extend_schema(responses={200: OpenApiTypes.OBJECT})
 class HomePageView(LocationDependantMixin, BaseCustomerAPIView):
+    serializer_class = EmptySerializer
 
     def get(self, request):
         user_point = self.get_user_point(request)
@@ -162,11 +165,14 @@ class HomePageView(LocationDependantMixin, BaseCustomerAPIView):
 # BUSINESS LIST — Infinite Scroll (ultra-lightweight)
 # ============================================================================
 # add is closed #:attention
-class BusinessListView(LocationDependantMixin, GenericAPIView):
+@extend_schema(responses=BusinessListSerializer(many=True))
+class BusinessListView(LocationDependantMixin, BaseCustomerAPIView):
     """
     GET /businesses/?lat=&lng=&page=
     2 queries per page.
     """
+    pagination_class = BusinessPagination
+    serializer_class = BusinessListSerializer
 
     def get(self, request):
         user_point = self.get_user_point(request)
@@ -193,11 +199,14 @@ class BusinessListView(LocationDependantMixin, GenericAPIView):
 # BUSINESS LIST WITH MENU NAMES — No addons/variants
 # ============================================================================
 
-class BusinessListWithMenuNamesView(LocationDependantMixin, APIView):
+@extend_schema(responses=BusinessWithMenuNamesSerializer(many=True))
+class BusinessListWithMenuNamesView(LocationDependantMixin, BaseCustomerAPIView):
     """
     GET /businesses/with-menus/?lat=&lng=&page=
     ~5 queries per page (business + branches + menus + categories + items)
     """
+    pagination_class = BusinessPagination
+    serializer_class = BusinessWithMenuNamesSerializer
 
     def get(self, request):
         user_point = self.get_user_point(request)
@@ -225,7 +234,7 @@ class BusinessListWithMenuNamesView(LocationDependantMixin, APIView):
 # SEARCH & FILTER
 # ============================================================================
 
-class BusinessSearchView(LocationDependantMixin, GenericAPIView):
+class BusinessSearchView(LocationDependantMixin, BaseCustomerAPIView):
     """
     GET /businesses/search/?lat=&lng=&search=&type=&min_rating=&max_distance=&page=
 
@@ -447,7 +456,7 @@ class BusinessSearchView(LocationDependantMixin, GenericAPIView):
 # cachable but avalability is updated;
 # ============================================================================
 
-class BusinessDetailView(LocationDependantMixin, GenericAPIView):
+class BusinessDetailView(LocationDependantMixin, BaseCustomerAPIView):
     """
     GET /businesses/<id>/?lat=&lng=
     - Full menu with variants and addons
@@ -455,6 +464,7 @@ class BusinessDetailView(LocationDependantMixin, GenericAPIView):
     - Tracks recently viewed in session
     - Queries: ~6-8 (optimized)
     """
+    serializer_class = BusinessDetailSerializer
     
     def get(self, request, business_id):
         user_point = self.get_user_point(request)

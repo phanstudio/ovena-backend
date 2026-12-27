@@ -47,6 +47,11 @@ class AppAdminProfileSerializer(serializers.ModelSerializer):
         model = AppAdmin
         fields = ["id", "role", "name"]
 
+
+class AdminUserProfileResponseSerializer(serializers.Serializer):
+    user = UserSerializer()
+    profile = AppAdminProfileSerializer()
+
 class UpdateAppAdminSerializer(serializers.Serializer):
     name = serializers.CharField(required=False, allow_blank=True)
     email = serializers.EmailField(required=False, allow_blank=True)
