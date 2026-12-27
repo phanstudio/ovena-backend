@@ -1,16 +1,27 @@
 from django.db import transaction
 from django.core.cache import cache
 from django.contrib.auth import get_user_model
-from rest_framework import status, serializers
+from rest_framework import status
 from rest_framework.response import Response
-from common.views import BaseAuthenticatedAPIView
+from common.views import BaseAuthenticatedAPIView, BaseCustomerAPIView
+from accounts.serializers.security import (
+    ConfirmChangeEmailSerializer,
+    ConfirmChangePhoneSerializer,
+    CustomerChangePinSerializer,
+    CustomerPinStatusSerializer,
+    CustomerResetPinConfirmSerializer,
+    CustomerResetPinRequestSerializer,
+    CustomerSetPinSerializer,
+    RequestChangeEmailSerializer,
+    RequestChangePhoneSerializer,
+    SetPasswordSerializer,
+)
 
 from authflow.services import OTPManager, OTPInvalidError
 from common.otp import OTPPurpose
 from common.otp.service import MultiChannelOTPService
 from payments.models import UserAccount
 from accounts.services.security_guards import (
-    validate_pin_format,
     is_pin_locked,
     record_failed_pin_attempt,
     clear_pin_attempts,
@@ -102,111 +113,6 @@ def verify_actor_intent(user, request) -> tuple[bool, Response | None]:
 # 1. PHONE NUMBER 2-STEP GUARDED FLOW
 # ─────────────────────────────────────────────────────────────────────────────
 
-class RequestChangePhoneSerializer(serializers.Serializer):
-    new_phone_number = serializers.CharField()
-    password = serializers.CharField(required=False, allow_blank=True)
-    current_pin = serializers.CharField(required=False, allow_blank=True)
-    otp_code = serializers.CharField(required=False, allow_blank=True)
-
-    def validate_new_phone_number(self, value: str) -> str:
-        cleaned = str(value).strip()
-        if not cleaned:
-            raise serializers.ValidationError("new_phone_number is required.")
-        return cleaned
-
-
-class ConfirmChangePhoneSerializer(serializers.Serializer):
-    new_phone_number = serializers.CharField()
-    otp_code = serializers.CharField()
-
-    def validate_new_phone_number(self, value: str) -> str:
-        return str(value).strip()
-
-
-class RequestChangeEmailSerializer(serializers.Serializer):
-    new_email = serializers.EmailField()
-    password = serializers.CharField(required=False, allow_blank=True)
-    current_pin = serializers.CharField(required=False, allow_blank=True)
-    otp_code = serializers.CharField(required=False, allow_blank=True)
-
-    def validate_new_email(self, value: str) -> str:
-        return value.strip().lower()
-
-
-class ConfirmChangeEmailSerializer(serializers.Serializer):
-    new_email = serializers.EmailField()
-    otp_code = serializers.CharField()
-
-    def validate_new_email(self, value: str) -> str:
-        return value.strip().lower()
-
-
-class CustomerPinStatusSerializer(serializers.Serializer):
-    has_pin = serializers.BooleanField()
-    is_locked = serializers.BooleanField()
-    lockout_remaining_seconds = serializers.IntegerField()
-    withdrawal_cooldown_active = serializers.BooleanField()
-    cooldown_remaining_seconds = serializers.IntegerField()
-
-
-class CustomerSetPinSerializer(serializers.Serializer):
-    pin = serializers.CharField()
-    confirm_pin = serializers.CharField()
-
-    def validate_pin(self, value: str) -> str:
-        validate_pin_format(value)
-        return str(value)
-
-    def validate(self, attrs):
-        if str(attrs["pin"]) != str(attrs["confirm_pin"]):
-            raise serializers.ValidationError({"confirm_pin": "PINs do not match."})
-        return attrs
-
-
-class CustomerChangePinSerializer(serializers.Serializer):
-    current_pin = serializers.CharField()
-    new_pin = serializers.CharField()
-    confirm_pin = serializers.CharField()
-
-    def validate_new_pin(self, value: str) -> str:
-        validate_pin_format(value)
-        return str(value)
-
-    def validate(self, attrs):
-        if str(attrs["new_pin"]) != str(attrs["confirm_pin"]):
-            raise serializers.ValidationError({"confirm_pin": "New PINs do not match."})
-        if str(attrs["new_pin"]) == str(attrs["current_pin"]):
-            raise serializers.ValidationError(
-                {"new_pin": "New PIN cannot be identical to current PIN."}
-            )
-        return attrs
-
-
-class CustomerResetPinRequestSerializer(serializers.Serializer):
-    channel = serializers.ChoiceField(choices=["phone", "email"], required=False, default="phone")
-
-
-class CustomerResetPinConfirmSerializer(serializers.Serializer):
-    otp_code = serializers.CharField()
-    new_pin = serializers.CharField()
-    confirm_pin = serializers.CharField()
-
-    def validate_new_pin(self, value: str) -> str:
-        validate_pin_format(value)
-        return str(value)
-
-    def validate(self, attrs):
-        if str(attrs["new_pin"]) != str(attrs["confirm_pin"]):
-            raise serializers.ValidationError({"confirm_pin": "New PINs do not match."})
-        return attrs
-
-
-class SetPasswordSerializer(serializers.Serializer):
-    new_password = serializers.CharField(min_length=8)
-    current_pin = serializers.CharField(required=False, allow_blank=True)
-    otp_code = serializers.CharField(required=False, allow_blank=True)
-
-
 class RequestChangePhoneView(BaseAuthenticatedAPIView):
     """
     POST /api/accounts/security/change-phone/request/
@@ -217,7 +123,7 @@ class RequestChangePhoneView(BaseAuthenticatedAPIView):
     def post(self, request):
         user = request.user
         vd = self.get_validated_data()
-        new_phone = vd["new_phone_number"]
+        new_phone = str(vd["new_phone_number"]).strip()
 
         # Authenticate intent
         ok, err_resp = verify_actor_intent(user, request)
@@ -251,7 +157,7 @@ class ConfirmChangePhoneView(BaseAuthenticatedAPIView):
     def post(self, request):
         user = request.user
         vd = self.get_validated_data()
-        new_phone = vd["new_phone_number"]
+        new_phone = str(vd["new_phone_number"]).strip()
         otp_code = vd["otp_code"]
 
         pending_phone = cache.get(f"pending_phone_change:{user.id}")
@@ -378,11 +284,12 @@ class ConfirmChangeEmailView(BaseAuthenticatedAPIView):
 # 3. TRANSACTION PIN FULL CRUD FOR CUSTOMER / USER ACCOUNT
 # ─────────────────────────────────────────────────────────────────────────────
 
-class CustomerPinStatusView(BaseAuthenticatedAPIView):
+class CustomerPinStatusView(BaseCustomerAPIView):
     """
     GET /api/customer/pin/status/
     Returns whether PIN is set, lock status, and cooldown status.
     """
+    allow_suspended = True
     serializer_class = CustomerPinStatusSerializer
 
     def get(self, request):
@@ -403,7 +310,7 @@ class CustomerPinStatusView(BaseAuthenticatedAPIView):
         return Response(serializer.data)
 
 
-class CustomerSetPinView(BaseAuthenticatedAPIView):
+class CustomerSetPinView(BaseCustomerAPIView):
     """
     POST /api/customer/pin/set/
     Initial creation of a 4-digit transaction PIN.
@@ -412,11 +319,6 @@ class CustomerSetPinView(BaseAuthenticatedAPIView):
 
     def post(self, request):
         user = request.user
-        if hasattr(user, "business_admin") or hasattr(user, "driver_profile"):
-            return Response(
-                {"error": "This endpoint is restricted to customer accounts. Business administrators and drivers manage credentials in their dedicated portals."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
 
         account, _ = UserAccount.objects.get_or_create(user=user)
 
@@ -433,7 +335,7 @@ class CustomerSetPinView(BaseAuthenticatedAPIView):
         return Response({"message": "Transaction PIN created successfully."}, status=status.HTTP_201_CREATED)
 
 
-class CustomerChangePinView(BaseAuthenticatedAPIView):
+class CustomerChangePinView(BaseCustomerAPIView):
     """
     PUT /api/customer/pin/change/
     Change an existing transaction PIN using current PIN.
@@ -442,11 +344,6 @@ class CustomerChangePinView(BaseAuthenticatedAPIView):
 
     def put(self, request):
         user = request.user
-        if hasattr(user, "business_admin") or hasattr(user, "driver_profile"):
-            return Response(
-                {"error": "This endpoint is restricted to customer accounts. Business administrators and drivers manage credentials in their dedicated portals."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
 
         locked, rem = is_pin_locked(user.id)
         if locked:
@@ -473,7 +370,7 @@ class CustomerChangePinView(BaseAuthenticatedAPIView):
         return Response({"message": "Transaction PIN updated successfully. 24-hour security cooldown applied to withdrawals."})
 
 
-class CustomerResetPinRequestView(BaseAuthenticatedAPIView):
+class CustomerResetPinRequestView(BaseCustomerAPIView):
     """
     POST /api/customer/pin/reset/request/
     Step 1 of PIN reset: Send OTP to customer's registered phone or email, with SMS-to-email fallback.
@@ -482,11 +379,6 @@ class CustomerResetPinRequestView(BaseAuthenticatedAPIView):
 
     def post(self, request):
         user = request.user
-        if hasattr(user, "business_admin") or hasattr(user, "driver_profile"):
-            return Response(
-                {"error": "This endpoint is restricted to customer accounts. Business administrators and drivers manage credentials in their dedicated portals."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
 
         vd = self.get_validated_data()
         channel = vd.get("channel", "phone")
@@ -517,7 +409,7 @@ class CustomerResetPinRequestView(BaseAuthenticatedAPIView):
         return Response({"message": f"PIN reset verification code sent to your registered {delivery.get('channel_used')}."})
 
 
-class CustomerResetPinConfirmView(BaseAuthenticatedAPIView):
+class CustomerResetPinConfirmView(BaseCustomerAPIView):
     """
     POST /api/customer/pin/reset/confirm/
     Step 2 of PIN reset: Verify OTP and set new transaction PIN.
@@ -526,11 +418,6 @@ class CustomerResetPinConfirmView(BaseAuthenticatedAPIView):
 
     def post(self, request):
         user = request.user
-        if hasattr(user, "business_admin") or hasattr(user, "driver_profile"):
-            return Response(
-                {"error": "This endpoint is restricted to customer accounts. Business administrators and drivers manage credentials in their dedicated portals."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
 
         vd = self.get_validated_data()
         otp_code = vd["otp_code"]

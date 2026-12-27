@@ -162,18 +162,6 @@ class BasePublicAPIView(OvenaBaseAPIView):
     allow_suspended = True
 
 
-class BasePublicCustomerAPIView(BasePublicAPIView):
-    """Public customer-facing storefront/catalog endpoints."""
-
-
-class BasePublicDriverAPIView(BasePublicAPIView):
-    """Public driver-facing endpoints (e.g. pre-auth onboarding)."""
-
-
-class BasePublicBusinessAPIView(BasePublicAPIView):
-    """Public business-facing endpoints (e.g. pre-auth registration)."""
-
-
 class BaseCustomerAPIView(OvenaBaseAPIView):
     authentication_classes = [CustomCustomerAuth]
     permission_classes = [IsCustomer, IsNotSuspended]

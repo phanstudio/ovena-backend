@@ -13,7 +13,6 @@ from accounts.services.suspensions import (
     resolve_business_id_for_user,
     verify_jwt_penalty_state,
 )
-from common.views.base import extract_active_profile
 
 
 class NeedsApprovalPermission(permissions.BasePermission):
@@ -62,6 +61,8 @@ class IsNotSuspended(permissions.BasePermission):
         if auth is not None and not isinstance(auth.get("penalty"), dict):
             self.message = "Session expired. Please sign in again."
             return False
+
+        from common.views.base import extract_active_profile
 
         active_profile = extract_active_profile(request)
         business_id = auth.get("business_id") if auth else None
