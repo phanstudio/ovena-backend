@@ -4,7 +4,7 @@ from phonenumber_field.serializerfields import PhoneNumberField
 from accounts.models import User
 from admin_api.models import AppAdmin
 from django.db import transaction
-from accounts.models import DriverProfile, Business
+from accounts.models import Business, BusinessPinResetRequest, DriverProfile
 from accounts.models.driver import DriverDocument, DriverVerification
 from payments.models import Withdrawal
 from accounts.serializers import InS
@@ -286,6 +286,71 @@ class AdminBusinessListSerializer(serializers.ModelSerializer):
 
 class AdminBusinessUpdateSerializer(serializers.Serializer):
     onboarding_complete = serializers.BooleanField(required=False)
+
+
+class AdminBusinessPinResetListSerializer(serializers.ModelSerializer):
+    business_name = serializers.CharField(source="business.business_name", read_only=True)
+    business_admin_email = serializers.EmailField(source="business_admin.user.email", read_only=True)
+    admin_message = serializers.SerializerMethodField()
+
+    class Meta:
+        model = BusinessPinResetRequest
+        fields = [
+            "id",
+            "business_id",
+            "business_name",
+            "business_admin_id",
+            "business_admin_email",
+            "contact_phone",
+            "status",
+            "reason",
+            "contact_confirmed",
+            "reviewer_note",
+            "reviewed_by_id",
+            "reviewed_at",
+            "expires_at",
+            "completed_at",
+            "created_at",
+            "admin_message",
+        ]
+
+    def get_admin_message(self, obj) -> str:
+        phone = obj.contact_phone or "their registered phone number"
+        return (
+            f"Contact the business admin at {phone} first to verify this PIN reset request "
+            f"before approving."
+        )
+
+
+class AdminBusinessPinResetReviewSerializer(serializers.Serializer):
+    decision = serializers.ChoiceField(choices=["approved", "rejected"])
+    contact_confirmed = serializers.BooleanField(required=False, default=False)
+    reviewer_note = serializers.CharField(required=False, allow_blank=True, default="")
+    freeze_withdrawals = serializers.BooleanField(required=False, default=False)
+    revoke_tokens = serializers.BooleanField(required=False, default=False)
+
+    def validate(self, attrs):
+        if attrs["decision"] == "approved" and not attrs.get("contact_confirmed"):
+            raise serializers.ValidationError(
+                {
+                    "contact_confirmed": (
+                        "You must confirm that you contacted the business admin on their "
+                        "registered phone number before approving."
+                    )
+                }
+            )
+        return attrs
+
+
+class AdminBusinessWithdrawalFreezeSerializer(serializers.Serializer):
+    reason = serializers.CharField(allow_blank=False)
+    duration_days = serializers.IntegerField(required=False, min_value=1, allow_null=True)
+    expires_at = serializers.DateTimeField(required=False, allow_null=True)
+    revoke_tokens = serializers.BooleanField(required=False, default=False)
+
+
+class AdminBusinessWithdrawalUnfreezeSerializer(serializers.Serializer):
+    reason = serializers.CharField(required=False, allow_blank=True, default="")
 
 
 class AdminWithdrawalSerializer(serializers.ModelSerializer):

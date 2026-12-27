@@ -1,6 +1,6 @@
 import logging
 
-from django.db.models import Count
+from django.db.models import Count, Prefetch
 from django.utils import timezone
 
 from drf_spectacular.types import OpenApiTypes
@@ -9,7 +9,7 @@ from rest_framework import generics, status
 from rest_framework.response import Response
 from common.serializers import EmptySerializer
 
-from menu.models import Order, OrderEvent, OrderStatus
+from menu.models import Order, OrderEvent, OrderItem, OrderStatus
 from accounts.models import DriverProfile
 from menu.websocket_utils import broadcast_to_order_group, broadcast_to_admins
 from menu.services.order_cancel import cancel_order, ACTORS
@@ -65,9 +65,17 @@ class AdminOrderListView(BaseAppAdminAPIView, generics.ListAPIView):
 
 
 class AdminOrderDetailView(BaseAppAdminAPIView, generics.RetrieveAPIView):
-    """GET /admin/orders/<id>/ — full order detail including event timeline."""
+    """GET /admin/orders/<id>/ — full order detail including items and event timeline."""
     serializer_class = AdminOrderDetailSerializer
-    queryset = Order.objects.select_related('orderer', 'branch', 'driver').prefetch_related('events')
+    queryset = Order.objects.select_related('orderer', 'branch', 'driver').prefetch_related(
+        'events',
+        Prefetch(
+            'items',
+            queryset=OrderItem.objects.select_related(
+                'menu_item', 'menu_item__base_item'
+            ).prefetch_related('variants__group', 'addons__base_item'),
+        ),
+    )
 
 
 @extend_schema(responses={200: OpenApiTypes.OBJECT})
