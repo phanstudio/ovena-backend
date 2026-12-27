@@ -430,16 +430,6 @@ class OnboardingPhase2View(GenericAPIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
-        # # ── Selfie document (Private storage + Pillow validation) ──
-        # try:
-        #     selfie_doc, _ = DriverDocument.objects.get_or_create(
-        #         driver=profile,
-        #         doc_type=DriverDocument.DOC_SELFIE,
-        #     )
-        #     selfie_url = _replace_driver_doc_file(selfie_doc, data["verified_selfie"], request.user)
-        # except ValueError as exc:
-        #     return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-
         # ── Driver's License verification: Dojah first, Mono fallback ──
         dob_str = profile.birth_date.isoformat() if profile.birth_date else ""
         dl_number = data["drivers_license"]
@@ -502,30 +492,6 @@ class OnboardingPhase2View(GenericAPIView):
                 "completed_at": timezone.now(),
             }
         )
-
-        # # ── Face match: selfie vs BVN/NIN registry photo (Dojah) ──
-        # data["verified_selfie"].seek(0)
-        # selfie_b64 = base64.b64encode(data["verified_selfie"].read()).decode("utf-8")
-        # face_result = verification_service.match_face_to_name(
-        #     image=selfie_b64,
-        #     first_name=profile.first_name,
-        #     last_name=profile.last_name,
-        #     bvn=data["bvn"],
-        #     nin=data["nin"],
-        # )
-
-        # face_ver, _ = DriverVerification.objects.update_or_create(
-        #     driver=profile,
-        #     verification_type=DriverVerification.TYPE_FACE_MATCH,
-        #     defaults={
-        #         "status": DriverVerification.STATUS_SUCCESS if face_result["success"] else DriverVerification.STATUS_FAILED,
-        #         "provider_name": face_result["provider"] or "",
-        #         "provider_ref": _ref_from(face_result),
-        #         "request_payload": {"first_name": profile.first_name, "last_name": profile.last_name},
-        #         "response_payload": face_result["data"] if face_result["success"] else {"attempts": face_result["attempts"]},
-        #         "completed_at": timezone.now(),
-        #     },
-        # )
 
         # ── Store last4 & license info in DriverCred ──
         cred, _ = DriverCred.objects.get_or_create(user=profile)
