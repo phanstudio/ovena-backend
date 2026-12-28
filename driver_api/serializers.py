@@ -54,11 +54,22 @@ class WalletSerializer(serializers.Serializer):
 
 class EarningsSummarySerializer(serializers.Serializer):
     total_earned = serializers.DecimalField(max_digits=12, decimal_places=2)
+    today_earned = serializers.DecimalField(max_digits=12, decimal_places=2)
     total_withdrawn = serializers.DecimalField(max_digits=12, decimal_places=2)
     available_balance = serializers.DecimalField(max_digits=12, decimal_places=2)
     pending_balance = serializers.DecimalField(max_digits=12, decimal_places=2)
     period_start = serializers.DateTimeField(allow_null=True)
     period_end = serializers.DateTimeField(allow_null=True)
+
+
+class DriverDailyEarningsSerializer(serializers.Serializer):
+    date = serializers.DateField()
+    total_earned = serializers.DecimalField(max_digits=12, decimal_places=2)
+    deliveries_count = serializers.IntegerField()
+    available_balance = serializers.DecimalField(max_digits=12, decimal_places=2)
+    pending_balance = serializers.DecimalField(max_digits=12, decimal_places=2)
+    period_start = serializers.DateTimeField()
+    period_end = serializers.DateTimeField()
 
 
 class LedgerEntrySerializer(serializers.ModelSerializer):
@@ -164,7 +175,11 @@ class WithdrawalRequestSerializer(serializers.ModelSerializer):
 
 
 class AnalysisPerformanceQuerySerializer(serializers.Serializer):
-    range = serializers.ChoiceField(choices=["7d", "30d", "90d", "custom"], required=False, default="30d")
+    range = serializers.ChoiceField(
+        choices=["today", "1d", "7d", "30d", "90d", "custom"],
+        required=False,
+        default="30d",
+    )
     from_date = serializers.DateField(required=False, allow_null=True)
     to_date = serializers.DateField(required=False, allow_null=True)
     granularity = serializers.ChoiceField(choices=["day", "week"], required=False, default="day")

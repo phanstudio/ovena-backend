@@ -9,6 +9,7 @@ urlpatterns = [
     path("", include("support_center.urls.driver")),
     path("", include("notifications.urls.driver")),
     path("earnings/summary/", views.DriverEarningsSummaryView.as_view(), name="driver-earnings-summary"),
+    path("earnings/today/", views.DriverTodayEarningsView.as_view(), name="driver-earnings-today"),
     path("earnings/history/", views.DriverEarningsHistoryView.as_view(), name="driver-earnings-history"),
     path("withdrawals/eligibility/", views.DriverWithdrawEligibilityView.as_view(), name="driver-withdrawals-eligibility"),
     path("withdrawals/", views.DriverWithdrawListCreateView.as_view(), name="driver-withdrawals"),

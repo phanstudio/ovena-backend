@@ -1,16 +1,18 @@
 """views.py - DRF API endpoints"""
 import logging
-
 from django.conf import settings
 from rest_framework import status
-from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import AllowAny, IsAuthenticated
+# from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import (
+    # AllowAny, 
+    IsAuthenticated
+)
 from rest_framework.response import Response
 from rest_framework.generics import GenericAPIView, ListAPIView
 
 from payments.idempotency import IdempotencyConflictError, begin_idempotent_request, save_idempotent_response
 from payments.models import Withdrawal
-from payments.services.sale_service import complete_service, initialize_sale, process_refund
+# from payments.services.sale_service import complete_service, initialize_sale, process_refund
 from payments.payouts.services import create_withdrawal_request, get_balance_summary
 from payments.payouts.tasks import process_withdrawal
 from payments.webhooks.korapay import handle_korapay_webhook
@@ -22,8 +24,8 @@ from payments.integrations.config import get_payment_gateway_config, is_provider
 from common.pagination import PageNumberPagination
 from .serializers import (
     BankSerializer,
-    SaleInitializeSerializer,
-    SaleRefundSerializer,
+    # SaleInitializeSerializer,
+    # SaleRefundSerializer,
     WalletBalanceQuerySerializer,
     RequestWithdrawalSerializer,
     WithdrawalHistorySerializer,
@@ -32,116 +34,128 @@ from .serializers import (
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from common.serializers import DetailResponseSerializer, EmptySerializer
-from common.views import BasePublicAPIView
+from common.views import (
+    BaseAuthenticatedAPIView, BasePublicAPIView, BaseActiveAuthenticatedAPIView
+)
 from admin_api.views import BaseAppAdminAPIView
+from payments.services.ledger_audit import verify_user_ledger_chain_since_last_withdrawal
+from payments.services.ledger_audit import (
+    verify_user_ledger_chain_since_last_withdrawal,
+    flag_withdrawal,
+)
+from payments.payouts.services import (
+    execute_realtime,
+    mark_withdrawal_paid,
+    mark_withdrawal_failed,
+)
 
 logger = logging.getLogger(__name__)
 
 
-class SaleInitializeView(GenericAPIView):
-    """POST /api/sales/initialize/"""
-    permission_classes = [IsAuthenticated]
-    serializer_class = SaleInitializeSerializer
+# class SaleInitializeView(GenericAPIView):
+#     """POST /api/sales/initialize/"""
+#     permission_classes = [IsAuthenticated]
+#     serializer_class = SaleInitializeSerializer
 
-    def post(self, request):
-        idempotency_key = request.headers.get("Idempotency-Key")
-        if not idempotency_key:
-            return Response({"error": "Idempotency-Key header is required"}, status=status.HTTP_400_BAD_REQUEST)
+#     def post(self, request):
+#         idempotency_key = request.headers.get("Idempotency-Key")
+#         if not idempotency_key:
+#             return Response({"error": "Idempotency-Key header is required"}, status=status.HTTP_400_BAD_REQUEST)
 
-        serializer = self.get_serializer(data=request.data)
-        if not serializer.is_valid():
-            return Response({"error": serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
-        data = serializer.validated_data
+#         serializer = self.get_serializer(data=request.data)
+#         if not serializer.is_valid():
+#             return Response({"error": serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+#         data = serializer.validated_data
 
-        try:
-            row, has_response = begin_idempotent_request(
-                scope="sale_initialize",
-                actor_id=str(request.user.id),
-                key=idempotency_key,
-                payload=request.data,
-            )
-            if has_response:
-                return Response(row.response_snapshot, status=status.HTTP_200_OK)
+#         try:
+#             row, has_response = begin_idempotent_request(
+#                 scope="sale_initialize",
+#                 actor_id=str(request.user.id),
+#                 key=idempotency_key,
+#                 payload=request.data,
+#             )
+#             if has_response:
+#                 return Response(row.response_snapshot, status=status.HTTP_200_OK)
 
-            result = initialize_sale(
-                payer_id=str(request.user.id),
-                driver_id=data.get("driver_id"),
-                business_owner_id=data["business_owner_id"],
-                amount_kobo=int(data["amount_kobo"]),
-                metadata=data.get("metadata", {}),
-                provider=data.get("provider"),
-            )
-            save_idempotent_response(row, result)
-            return Response(result, status=status.HTTP_201_CREATED)
-        except IdempotencyConflictError as exc:
-            return Response({"error": str(exc)}, status=status.HTTP_409_CONFLICT)
-        except Exception as exc:
-            logger.error(f"initialize_sale error: {exc}")
-            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-
-
-@extend_schema(request=None, responses={200: OpenApiTypes.OBJECT})
-class SaleCompleteView(GenericAPIView):
-    """POST /api/sales/<sale_id>/complete/"""
-    permission_classes = [IsAuthenticated]
-    serializer_class = EmptySerializer
-
-    def post(self, request, sale_id):
-        try:
-            result = complete_service(sale_id)
-            return Response(result)
-        except Exception as exc:
-            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+#             result = initialize_sale(
+#                 payer_id=str(request.user.id),
+#                 driver_id=data.get("driver_id"),
+#                 business_owner_id=data["business_owner_id"],
+#                 amount_kobo=int(data["amount_kobo"]),
+#                 metadata=data.get("metadata", {}),
+#                 provider=data.get("provider"),
+#             )
+#             save_idempotent_response(row, result)
+#             return Response(result, status=status.HTTP_201_CREATED)
+#         except IdempotencyConflictError as exc:
+#             return Response({"error": str(exc)}, status=status.HTTP_409_CONFLICT)
+#         except Exception as exc:
+#             logger.error(f"initialize_sale error: {exc}")
+#             return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
 
-class SaleRefundView(GenericAPIView):
-    """POST /api/sales/<sale_id>/refund/"""
-    permission_classes = [IsAuthenticated]
-    serializer_class = SaleRefundSerializer
+# @extend_schema(request=None, responses={200: OpenApiTypes.OBJECT})
+# class SaleCompleteView(GenericAPIView):
+#     """POST /api/sales/<sale_id>/complete/"""
+#     permission_classes = [IsAuthenticated]
+#     serializer_class = EmptySerializer
 
-    def post(self, request, sale_id):
-        idempotency_key = request.headers.get("Idempotency-Key")
-        if not idempotency_key:
-            return Response({"error": "Idempotency-Key header is required"}, status=status.HTTP_400_BAD_REQUEST)
+#     def post(self, request, sale_id):
+#         try:
+#             result = complete_service(sale_id)
+#             return Response(result)
+#         except Exception as exc:
+#             return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
-        serializer = self.get_serializer(data=request.data)
-        if not serializer.is_valid():
-            return Response({"error": serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
-        vd = serializer.validated_data
 
-        reason = vd.get("reason", "Refund requested")
-        responsible_party = vd.get("responsible_party", "business")
-        responsible_party_reason = vd.get("responsible_party_reason", "")
+# class SaleRefundView(GenericAPIView):
+#     """POST /api/sales/<sale_id>/refund/"""
+#     permission_classes = [IsAuthenticated]
+#     serializer_class = SaleRefundSerializer
 
-        payload = {
-            "sale_id": str(sale_id),
-            "reason": reason,
-            "responsible_party": responsible_party,
-            "responsible_party_reason": responsible_party_reason,
-        }
+#     def post(self, request, sale_id):
+#         idempotency_key = request.headers.get("Idempotency-Key")
+#         if not idempotency_key:
+#             return Response({"error": "Idempotency-Key header is required"}, status=status.HTTP_400_BAD_REQUEST)
 
-        try:
-            row, has_response = begin_idempotent_request(
-                scope="refund_request",
-                actor_id=str(request.user.id),
-                key=idempotency_key,
-                payload=payload,
-            )
-            if has_response:
-                return Response(row.response_snapshot, status=status.HTTP_200_OK)
+#         serializer = self.get_serializer(data=request.data)
+#         if not serializer.is_valid():
+#             return Response({"error": serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+#         vd = serializer.validated_data
 
-            result = process_refund(
-                sale_id,
-                reason,
-                responsible_party=responsible_party,
-                responsible_party_reason=responsible_party_reason,
-            )
-            save_idempotent_response(row, result)
-            return Response(result)
-        except IdempotencyConflictError as exc:
-            return Response({"error": str(exc)}, status=status.HTTP_409_CONFLICT)
-        except Exception as exc:
-            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+#         reason = vd.get("reason", "Refund requested")
+#         responsible_party = vd.get("responsible_party", "business")
+#         responsible_party_reason = vd.get("responsible_party_reason", "")
+
+#         payload = {
+#             "sale_id": str(sale_id),
+#             "reason": reason,
+#             "responsible_party": responsible_party,
+#             "responsible_party_reason": responsible_party_reason,
+#         }
+
+#         try:
+#             row, has_response = begin_idempotent_request(
+#                 scope="refund_request",
+#                 actor_id=str(request.user.id),
+#                 key=idempotency_key,
+#                 payload=payload,
+#             )
+#             if has_response:
+#                 return Response(row.response_snapshot, status=status.HTTP_200_OK)
+
+#             result = process_refund(
+#                 sale_id,
+#                 reason,
+#                 responsible_party=responsible_party,
+#                 responsible_party_reason=responsible_party_reason,
+#             )
+#             save_idempotent_response(row, result)
+#             return Response(result)
+#         except IdempotencyConflictError as exc:
+#             return Response({"error": str(exc)}, status=status.HTTP_409_CONFLICT)
+#         except Exception as exc:
+#             return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
 
 class WalletBalanceView(GenericAPIView):
@@ -302,9 +316,10 @@ class PaystackWebhookView(BasePublicAPIView):
         return Response({"detail": detail}, status=status_code)
 
 
-class KorapayWebhookView(GenericAPIView):
+@extend_schema(request=OpenApiTypes.OBJECT, responses={200: DetailResponseSerializer})
+class KorapayWebhookView(BasePublicAPIView):
     """POST /api/webhooks/korapay/"""
-    permission_classes = [AllowAny]
+    serializer_class = EmptySerializer
 
     def post(self, request):
         status_code, detail = handle_korapay_webhook(
@@ -318,22 +333,23 @@ class KorapayWebhookView(GenericAPIView):
         return Response({"detail": detail}, status=status_code)
 
 
-class PaymentGatewayPublicConfigView(GenericAPIView):
+@extend_schema(responses={200: OpenApiTypes.OBJECT})
+class PaymentGatewayPublicConfigView(BaseAuthenticatedAPIView):
     """
     GET /api/payments/config/
     Client-safe read-only view showing configured checkout gateways and their live/test mode.
     Never exposes API keys or masked key prefixes.
     """
-    permission_classes = [IsAuthenticated]
+    serializer_class = EmptySerializer
 
     def get(self, request):
         return Response(get_payment_gateway_config(include_admin_details=False))
 
 
 # Backward-compatible function aliases for legacy routers and test suites
-initialize_sale_view = SaleInitializeView.as_view()
-complete_service_view = SaleCompleteView.as_view()
-refund_sale_view = SaleRefundView.as_view()
+# initialize_sale_view = SaleInitializeView.as_view()
+# complete_service_view = SaleCompleteView.as_view()
+# refund_sale_view = SaleRefundView.as_view()
 balance_view = WalletBalanceView.as_view()
 request_withdrawal_view = RequestWithdrawalView.as_view()
 withdrawal_history_view = WithdrawalHistoryView.as_view()
@@ -414,8 +430,7 @@ class SyncBanks(BaseAppAdminAPIView):
         return Response({"detail": 'Successfully synced banks.'})
 
 
-class ListBanks(ListAPIView): # require an active profile
-    permission_classes = [IsAuthenticated]
+class ListBanks(BaseActiveAuthenticatedAPIView, ListAPIView):
     pagination_class = PageNumberPagination
     queryset = Bank.objects.all()
     serializer_class = BankSerializer
@@ -429,8 +444,6 @@ class AdminReviewWithdrawalView(BaseAppAdminAPIView):
     serializer_class = AdminReviewWithdrawalActionSerializer
 
     def get(self, request, withdrawal_id):
-        from payments.services.ledger_audit import verify_user_ledger_chain_since_last_withdrawal
-
         withdrawal = Withdrawal.objects.filter(id=withdrawal_id).first()
         if not withdrawal:
             return Response({"error": "Withdrawal not found"}, status=status.HTTP_404_NOT_FOUND)
@@ -451,16 +464,6 @@ class AdminReviewWithdrawalView(BaseAppAdminAPIView):
         })
 
     def post(self, request, withdrawal_id):
-        from payments.services.ledger_audit import (
-            verify_user_ledger_chain_since_last_withdrawal,
-            flag_withdrawal,
-        )
-        from payments.payouts.services import (
-            execute_realtime,
-            mark_withdrawal_paid,
-            mark_withdrawal_failed,
-        )
-
         withdrawal = Withdrawal.objects.filter(id=withdrawal_id).first()
         if not withdrawal:
             return Response({"error": "Withdrawal not found"}, status=status.HTTP_404_NOT_FOUND)

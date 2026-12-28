@@ -1,3 +1,4 @@
+from datetime import date as date_cls
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -12,6 +13,7 @@ from accounts.models import DriverAvailability
 from driver_api.serializers import (
     AnalysisPerformanceQuerySerializer,
     DriverAvailabilityUpdateSerializer,
+    DriverDailyEarningsSerializer,
     DriverDashboardSerializer,
     DriverProfileSerializer,
     EarningsSummarySerializer,
@@ -22,6 +24,7 @@ from driver_api.serializers import (
 )
 from driver_api.services import (
     create_withdrawal_request,
+    daily_earnings,
     earnings_summary,
     evaluate_withdrawal_eligibility,
     parse_range,
@@ -70,6 +73,7 @@ class DriverDashboardView(BaseDriverAPIView):
                 "current_balance": wallet.current_balance,
                 "available_balance": wallet.available_balance,
                 "pending_balance": wallet.pending_balance,
+                "today_earned": daily_earnings(driver)["total_earned"],
             },
             "active_order": active_order,
             "unread_notifications": get_unread_count(request.user),
@@ -187,12 +191,44 @@ class DriverAvailabilityView(BaseDriverAPIView):
 
 class DriverEarningsSummaryView(BaseDriverAPIView):
     serializer_class = EarningsSummarySerializer
+
     def get(self, request):
         driver = self.get_driver(request)
         range_key = request.query_params.get("range", "30d")
         start, end = parse_range(range_key)
         data = earnings_summary(driver=driver, start=start, end=end)
         return Response({"detail": "Earnings summary", "data": EarningsSummarySerializer(data).data})
+
+
+class DriverTodayEarningsView(BaseDriverAPIView):
+    """
+    GET /api/driver/earnings/today/?date=YYYY-MM-DD
+    Returns the driver's earnings and completed delivery count for today
+    (or for the specified local date).
+    """
+
+    serializer_class = DriverDailyEarningsSerializer
+
+    def get(self, request):
+        driver = self.get_driver(request)
+        raw_date = (request.query_params.get("date") or "").strip()
+        target_date = None
+        if raw_date:
+            try:
+                target_date = date_cls.fromisoformat(raw_date)
+            except ValueError:
+                return Response(
+                    {"error": "Invalid date format. Use YYYY-MM-DD."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        data = daily_earnings(driver=driver, target_date=target_date)
+        return Response(
+            {
+                "detail": "Daily earnings",
+                "data": self.get_serializer(data).data,
+            }
+        )
 
 
 @extend_schema(responses=LedgerEntrySerializer(many=True))

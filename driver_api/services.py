@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from django.db.models import Sum
@@ -117,6 +117,43 @@ def process_withdrawal_request(withdrawal: Withdrawal):
     return execute_realtime(withdrawal)
 
 
+def daily_earnings(driver: DriverProfile, target_date: date | None = None) -> dict:
+    """Return a driver's earnings and completed delivery count for a single local calendar day."""
+    day = target_date or timezone.localdate()
+    tz = timezone.get_current_timezone()
+    start = timezone.make_aware(datetime.combine(day, time.min), tz)
+    end = timezone.make_aware(datetime.combine(day, time.max), tz)
+
+    total_earned_kobo = (
+        LedgerEntry.objects.filter(
+            user=driver.user,
+            role="driver",
+            type="credit",
+            created_at__gte=start,
+            created_at__lte=end,
+        )
+        .exclude(notes__startswith="Release hold for failed withdrawal")
+        .aggregate(total=Coalesce(Sum("amount"), 0))["total"]
+        or 0
+    )
+    deliveries_count = Order.objects.filter(
+        driver=driver,
+        status="delivered",
+        delivered_at__gte=start,
+        delivered_at__lte=end,
+    ).count()
+    wallet = sync_wallet_from_ledger(driver)
+    return {
+        "date": day,
+        "total_earned": _kobo_to_decimal(total_earned_kobo),
+        "deliveries_count": deliveries_count,
+        "available_balance": wallet.available_balance,
+        "pending_balance": wallet.pending_balance,
+        "period_start": start,
+        "period_end": end,
+    }
+
+
 def earnings_summary(driver: DriverProfile, start=None, end=None):
     qs = LedgerEntry.objects.filter(user=driver.user, role="driver")
     if start:
@@ -136,12 +173,13 @@ def earnings_summary(driver: DriverProfile, start=None, end=None):
     if end:
         withdrawal_qs = withdrawal_qs.filter(completed_at__lte=end)
     total_withdrawn_kobo = withdrawal_qs.aggregate(total=Coalesce(Sum("amount"), 0))["total"] or 0
-    wallet = sync_wallet_from_ledger(driver)
+    today_data = daily_earnings(driver)
     return {
         "total_earned": _kobo_to_decimal(total_earned_kobo),
+        "today_earned": today_data["total_earned"],
         "total_withdrawn": _kobo_to_decimal(total_withdrawn_kobo),
-        "available_balance": wallet.available_balance,
-        "pending_balance": wallet.pending_balance,
+        "available_balance": today_data["available_balance"],
+        "pending_balance": today_data["pending_balance"],
         "period_start": start,
         "period_end": end,
     }
@@ -197,6 +235,10 @@ def performance_metrics(driver: DriverProfile, start, end, granularity="day"):
 
 def parse_range(range_key: str, from_date=None, to_date=None):
     now = timezone.now()
+    if range_key in ("today", "1d"):
+        tz = timezone.get_current_timezone()
+        start = timezone.make_aware(datetime.combine(timezone.localdate(), time.min), tz)
+        return start, now
     if range_key == "7d":
         return now - timedelta(days=7), now
     if range_key == "30d":
