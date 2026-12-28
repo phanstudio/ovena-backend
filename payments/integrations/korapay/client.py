@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
@@ -8,6 +9,8 @@ from django.conf import settings
 
 from payments.integrations.base import BasePaymentClient
 from payments.integrations.korapay.errors import KorapayAPIError, KorapayRequestError
+
+logger = logging.getLogger(__name__)
 
 
 def kobo_to_naira(amount_kobo: int) -> float:
@@ -262,6 +265,54 @@ class KorapayClient(BasePaymentClient):
         return result.get("reference") or transfer_ref or ""
 
     def execute_batch_payout(self, withdrawals: list[Any], run_date) -> list[dict[str, Any]]:
+        strategy = settings.KORAPAY_BATCH_STRATEGY.strip().lower()
+        if strategy not in ("single", "normal"):
+            raise ValueError(
+                f"Invalid KORAPAY_BATCH_STRATEGY={strategy!r}. Expected 'single' or 'normal'."
+            )
+
+        if strategy == "single":
+            outcomes: list[dict[str, Any]] = []
+            for w in withdrawals:
+                try:
+                    transfer_code = self.execute_realtime_payout(w)
+                    outcomes.append(
+                        {
+                            "withdrawal": w,
+                            "transfer_code": transfer_code,
+                            "failed": False,
+                            "reason": "",
+                        }
+                    )
+                except KorapayAPIError as exc:
+                    logger.warning(
+                        "payments.korapay.batch_single.rejected",
+                        extra={"withdrawal_id": str(w.id), "error": str(exc)},
+                    )
+                    outcomes.append(
+                        {
+                            "withdrawal": w,
+                            "transfer_code": "",
+                            "failed": True,
+                            "reason": str(exc),
+                        }
+                    )
+                except Exception as exc:
+                    # Unknown network/5xx outcome: leave in processing for reconciliation
+                    logger.exception(
+                        "payments.korapay.batch_single.outcome_unknown",
+                        extra={"withdrawal_id": str(w.id), "error": str(exc)},
+                    )
+                    outcomes.append(
+                        {
+                            "withdrawal": w,
+                            "transfer_code": "",
+                            "failed": False,
+                            "reason": "",
+                        }
+                    )
+            return outcomes
+
         batch_ref = f"BATCH_{run_date.strftime('%Y%m%d')}_{withdrawals[0].id.hex[:8]}"
         transfers = [
             {

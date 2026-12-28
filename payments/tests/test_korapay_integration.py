@@ -186,6 +186,95 @@ def test_korapay_client_initialize_and_disburse_payloads(monkeypatch):
     assert captured[2][4]["Authorization"] == "Bearer pk_test_kora_public"
 
 
+def test_korapay_batch_strategy_single_loops_disburse_and_isolates_failures(monkeypatch):
+    from datetime import date
+    import uuid
+
+    disburse_calls = []
+
+    def fake_initiate_transfer(self, payload):
+        disburse_calls.append(payload)
+        if payload["account_number"] == "0000000000":
+            raise KorapayAPIError("Invalid bank account", status_code=400)
+        return {"status": True, "data": {"reference": payload["reference"]}}
+
+    monkeypatch.setattr(KorapayClient, "initiate_transfer", fake_initiate_transfer)
+
+    w1 = SimpleNamespace(
+        id=uuid.uuid4(),
+        amount=100000,
+        provider_transfer_ref="wd_single_1",
+        paystack_transfer_ref="",
+        destination_bank_code="044",
+        destination_account_number="1704448806",
+        destination_account_name="Good User",
+        user=SimpleNamespace(email="good@example.com"),
+    )
+    w2 = SimpleNamespace(
+        id=uuid.uuid4(),
+        amount=200000,
+        provider_transfer_ref="wd_single_2",
+        paystack_transfer_ref="",
+        destination_bank_code="044",
+        destination_account_number="0000000000",
+        destination_account_name="Bad User",
+        user=SimpleNamespace(email="bad@example.com"),
+    )
+
+    kc = KorapayClient(secret_key="sk_test_kora", public_key="pk_test_kora")
+    with override_settings(KORAPAY_BATCH_STRATEGY="single"):
+        outcomes = kc.execute_batch_payout([w1, w2], date(2026, 12, 28))
+
+    assert len(disburse_calls) == 2
+    assert outcomes[0]["withdrawal"] is w1
+    assert outcomes[0]["failed"] is False
+    assert outcomes[0]["transfer_code"] == "wd_single_1"
+    assert outcomes[1]["withdrawal"] is w2
+    assert outcomes[1]["failed"] is True
+    assert "Invalid bank account" in outcomes[1]["reason"]
+
+
+def test_korapay_batch_strategy_normal_calls_bulk_transfer(monkeypatch):
+    from datetime import date
+    import uuid
+
+    bulk_calls = []
+
+    def fake_bulk_transfer(self, payload):
+        bulk_calls.append(payload)
+        return {"status": True, "data": {"batch_reference": payload["batch_reference"]}}
+
+    monkeypatch.setattr(KorapayClient, "bulk_transfer", fake_bulk_transfer)
+
+    w1 = SimpleNamespace(
+        id=uuid.uuid4(),
+        amount=100000,
+        provider_transfer_ref="wd_bulk_1",
+        destination_bank_code="044",
+        destination_account_number="1704448806",
+        destination_account_name="Bulk User",
+        user=SimpleNamespace(email="bulk@example.com"),
+    )
+
+    kc = KorapayClient(secret_key="sk_test_kora", public_key="pk_test_kora")
+    with override_settings(KORAPAY_BATCH_STRATEGY="normal"):
+        outcomes = kc.execute_batch_payout([w1], date(2026, 12, 28))
+
+    assert len(bulk_calls) == 1
+    assert len(bulk_calls[0]["transfers"]) == 1
+    assert outcomes[0]["failed"] is False
+    assert outcomes[0]["transfer_code"].startswith("BATCH_20261228_")
+
+
+def test_korapay_batch_strategy_invalid_raises():
+    from datetime import date
+
+    kc = KorapayClient(secret_key="sk_test_kora", public_key="pk_test_kora")
+    with override_settings(KORAPAY_BATCH_STRATEGY="bogus"):
+        with pytest.raises(ValueError, match="Invalid KORAPAY_BATCH_STRATEGY"):
+            kc.execute_batch_payout([], date(2026, 12, 28))
+
+
 @override_settings(KORAPAY_SECRET_KEY="sk_test_webhook_secret")
 def test_korapay_webhook_signature_verification():
     body = {

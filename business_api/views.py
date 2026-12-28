@@ -723,7 +723,7 @@ class BusinessWalletWithdrawalView(BaseBuisAdminAPIView):
         amount_kobo = request.data.get("amount_kobo")
         idempotency_key = request.headers.get("Idempotency-Key")
         strategy = request.data.get(
-            "strategy", getattr(settings, "PAYMENTS_PAYOUT_STRATEGY_DEFAULT", "batch")
+            "strategy", settings.PAYMENTS_PAYOUT_STRATEGY_DEFAULT
         )
         request_id = request.headers.get("X-Request-ID", "")
         transaction_pin = str(request.data.get("transaction_pin", "")).strip()

@@ -3,6 +3,7 @@ import environ
 from pathlib import Path
 from datetime import timedelta
 import sys
+from celery.schedules import crontab
 
 # Base directory
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -172,10 +173,15 @@ KORAPAY_CALLBACK_URL = env(
 )
 # Optional per-transaction override; leave blank to use the Webhook URL set in Korapay Dashboard
 KORAPAY_WEBHOOK_URL = env("KORAPAY_WEBHOOK_URL", default="")
+# "single" loops individual /transactions/disburse calls; "normal" uses /transactions/disburse/bulk
+KORAPAY_BATCH_STRATEGY = env("KORAPAY_BATCH_STRATEGY", default="single").strip().lower()
 
 # Default provider routing (can be overridden at runtime via PlatformConfig)
 PAYMENT_CHECKOUT_PROVIDER = env("PAYMENT_CHECKOUT_PROVIDER", default="paystack")
 PAYMENT_PAYOUT_PROVIDER = env("PAYMENT_PAYOUT_PROVIDER", default="paystack")
+# Default withdrawal execution strategy: "realtime" or "batch"
+PAYMENTS_PAYOUT_STRATEGY_DEFAULT = env("PAYMENTS_PAYOUT_STRATEGY_DEFAULT", default="realtime").strip().lower()
+PAYMENTS_STALE_WITHDRAWAL_HOURS = env.int("PAYMENTS_STALE_WITHDRAWAL_HOURS", default=6)
 
 LEDGER_HASH_SALT    = env("LEDGER_HASH_SALT") # all of these failed even with no salt
 
@@ -286,16 +292,33 @@ CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
 CELERY_TIMEZONE = "UTC"
-# CELERY_BEAT_SCHEDULE = {
-#     "cleanup-stale-pending-uploads-daily": {
-#         "task": "image.tasks.cleanup_stale_pending_uploads",
-#         "schedule": 60 * 60 * 24,  # daily
-#     },
-#     "purge-expired-support-attachments-daily": {
-#         "task": "image.tasks.purge_expired_support_attachments",
-#         "schedule": 60 * 60 * 24,  # daily
-#     },
-# }
+# Explicitly import nested task modules that app.autodiscover_tasks() skips
+CELERY_IMPORTS = (
+    "payments.payouts.tasks",
+    "customer_api.home.tasks",
+)
+CELERY_BEAT_SCHEDULE = {
+    "execute-batch-payouts-daily": {
+        "task": "payments.payouts.execute_batch",
+        "schedule": crontab(hour=23, minute=0),  # 23:00 UTC (00:00 WAT)
+    },
+    "retry-pending-withdrawals": {
+        "task": "payments.payouts.retry_pending_withdrawals",
+        "schedule": 60 * 15,  # every 15 minutes
+    },
+    "reconcile-stale-processing-withdrawals": {
+        "task": "payments.payouts.reconcile_stale_processing_withdrawals",
+        "schedule": 60 * 60,  # hourly
+    },
+    "cleanup-stale-pending-uploads-daily": {
+        "task": "image.tasks.cleanup_stale_pending_uploads",
+        "schedule": 60 * 60 * 24,  # daily
+    },
+    "purge-expired-support-attachments-daily": {
+        "task": "image.tasks.purge_expired_support_attachments",
+        "schedule": 60 * 60 * 24,  # daily
+    },
+}
 
 WEBSOCKET_URL = env("WEBSOCKET_URL", default="ws://localhost:8000")
 

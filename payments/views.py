@@ -193,7 +193,7 @@ class RequestWithdrawalView(GenericAPIView):
         vd = serializer.validated_data
 
         amount_kobo = vd["amount_kobo"]
-        strategy = vd.get("strategy") or getattr(settings, "PAYMENTS_PAYOUT_STRATEGY_DEFAULT", "batch")
+        strategy = vd.get("strategy") or settings.PAYMENTS_PAYOUT_STRATEGY_DEFAULT
         request_id = request.headers.get("X-Request-ID", "")
         role = vd.get("role")
 
