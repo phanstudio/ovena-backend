@@ -1,14 +1,12 @@
 import base64
 from django.db import transaction
 from django.utils import timezone
-from django.shortcuts import get_object_or_404
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import status
 from rest_framework.parsers import MultiPartParser, FormParser
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
-from rest_framework.views import APIView
-from rest_framework.generics import GenericAPIView
+from common.views import BaseDriverUnapprovedAPIView, OvenaBaseAPIView
 
 from accounts.models import (
     DriverProfile, DriverCred, DriverAvailability, User,
@@ -35,6 +33,7 @@ from image.models import ImageAsset
 from image.services import S3StorageService
 from image.sync import register_asset_for_field, remove_assets_for_keys_or_urls
 from image.utils import ALLOWED_IMAGE_TYPES, get_image, validate_uploaded_image
+from accounts.services.penalties import check_identity_banned
 
 
 def _replace_driver_doc_file(doc: DriverDocument, uploaded_file, user) -> str | None:
@@ -183,15 +182,15 @@ def _guard_already_approved(profile: DriverProfile):
 @extend_schema(
     responses=OnboardingStatusOutputSerializer,
 )
-class OnboardingStatusView(APIView):
+class OnboardingStatusView(BaseDriverUnapprovedAPIView):
     """
     GET /onboarding/status/
     Returns the driver's overall onboarding progress.
     """
-    permission_classes = [IsAuthenticated]
+    serializer_class = OnboardingStatusOutputSerializer
 
     def get(self, request):
-        profile = get_object_or_404(DriverProfile, user=request.user)
+        profile = self.get_driver(request)
         latest = (
             DriverOnboardingSubmission.objects
             .filter(driver=profile)
@@ -227,21 +226,20 @@ class OnboardingStatusView(APIView):
         return Response(OnboardingStatusOutputSerializer(out).data)
 
 
-class OnboardingPhase1View(GenericAPIView):
+class OnboardingPhase1View(OvenaBaseAPIView):
     """
     PUT /onboarding/phase/1/
     Saves personal info, contact details, and next-of-kin.
     Driver can re-submit to update until final submission.
     """
     permission_classes = [AllowAny]
+    allow_suspended = True
     serializer_class = OnboardingPhase1InputSerializer
 
     def put(self, request):
         raw_email = request.data.get("email")
         normalized_email = str(raw_email).strip().lower() if raw_email else None
         raw_phone = request.data.get("phone_number")
-
-        from accounts.services.penalties import check_identity_banned
 
         if check_identity_banned(phone=str(raw_phone) if raw_phone else None, email=normalized_email):
             return Response(
@@ -273,12 +271,11 @@ class OnboardingPhase1View(GenericAPIView):
             if guard:
                 return guard
 
-        serializer = self.get_serializer(
+        data = self.get_validated_data(
             data=request.data,
             context={"driver_user_id": existing_user.pk if existing_user else None},
         )
-        serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
+
         clean_email = str(data["email"]).strip().lower()
 
         if existing_user:
@@ -395,19 +392,18 @@ class OnboardingPhase1View(GenericAPIView):
         return Response(OnboardingPhase1OutputSerializer(out).data)
 
 
-class OnboardingPhase2View(GenericAPIView):
+class OnboardingPhase2View(BaseDriverUnapprovedAPIView):
     """
     PUT /onboarding/phase/2/
     Saves driver's license image, NIN/BVN (verified via Mono),
     vehicle info, and guarantor details.
     Phase 1 must be complete.
     """
-    permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser]
     serializer_class = OnboardingPhase2InputSerializer
 
     def put(self, request):
-        profile = get_object_or_404(DriverProfile, user=request.user)
+        profile = self.get_driver(request)
 
         guard = _guard_already_approved(profile)
         if guard:
@@ -426,19 +422,7 @@ class OnboardingPhase2View(GenericAPIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
-
-        # # ── Selfie document (Private storage + Pillow validation) ──
-        # try:
-        #     selfie_doc, _ = DriverDocument.objects.get_or_create(
-        #         driver=profile,
-        #         doc_type=DriverDocument.DOC_SELFIE,
-        #     )
-        #     selfie_url = _replace_driver_doc_file(selfie_doc, data["verified_selfie"], request.user)
-        # except ValueError as exc:
-        #     return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        data = self.get_validated_data(data=request.data)
 
         # ── Driver's License verification: Dojah first, Mono fallback ──
         dob_str = profile.birth_date.isoformat() if profile.birth_date else ""
@@ -503,30 +487,6 @@ class OnboardingPhase2View(GenericAPIView):
             }
         )
 
-        # # ── Face match: selfie vs BVN/NIN registry photo (Dojah) ──
-        # data["verified_selfie"].seek(0)
-        # selfie_b64 = base64.b64encode(data["verified_selfie"].read()).decode("utf-8")
-        # face_result = verification_service.match_face_to_name(
-        #     image=selfie_b64,
-        #     first_name=profile.first_name,
-        #     last_name=profile.last_name,
-        #     bvn=data["bvn"],
-        #     nin=data["nin"],
-        # )
-
-        # face_ver, _ = DriverVerification.objects.update_or_create(
-        #     driver=profile,
-        #     verification_type=DriverVerification.TYPE_FACE_MATCH,
-        #     defaults={
-        #         "status": DriverVerification.STATUS_SUCCESS if face_result["success"] else DriverVerification.STATUS_FAILED,
-        #         "provider_name": face_result["provider"] or "",
-        #         "provider_ref": _ref_from(face_result),
-        #         "request_payload": {"first_name": profile.first_name, "last_name": profile.last_name},
-        #         "response_payload": face_result["data"] if face_result["success"] else {"attempts": face_result["attempts"]},
-        #         "completed_at": timezone.now(),
-        #     },
-        # )
-
         # ── Store last4 & license info in DriverCred ──
         cred, _ = DriverCred.objects.get_or_create(user=profile)
         cred.nin_last4 = data["nin"][-4:]
@@ -582,18 +542,17 @@ class OnboardingPhase2View(GenericAPIView):
 
 # ─── Phase 3 — Availability, Compliance & Delivery Bag ───────────────────────
 
-class OnboardingPhase3View(GenericAPIView):
+class OnboardingPhase3View(BaseDriverUnapprovedAPIView):
     """
     PUT /onboarding/phase/3/
     Saves availability schedule, compliance Q&A, and delivery bag photo.
     Phase 2 must be complete.
     """
-    permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser]
     serializer_class = OnboardingPhase3InputSerializer
 
     def put(self, request):
-        profile = get_object_or_404(DriverProfile, user=request.user)
+        profile = self.get_driver(request)
 
         guard = _guard_already_approved(profile)
         if guard:
@@ -612,10 +571,7 @@ class OnboardingPhase3View(GenericAPIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        serializer = self.get_serializer(data=request.data)
-        # OnboardingPhase3InputSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
+        data = self.get_validated_data(data=request.data)
 
         # ── Availability slots ──
         # Replace all existing slots for this driver
@@ -662,19 +618,18 @@ class OnboardingPhase3View(GenericAPIView):
 
 # ─── Phase 4 — Bank Account & Selfie ─────────────────────────────────────────
 
-class OnboardingPhase4View(GenericAPIView):
+class OnboardingPhase4View(BaseDriverUnapprovedAPIView):
     """
     PUT /onboarding/phase/4/
     Saves bank account (verified via Paystack) and verified selfie.
     Phase 3 must be complete.
     Completing this phase marks onboarding as fully drafted — admin pulls for review.
     """
-    permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser]
     serializer_class = OnboardingPhase4InputSerializer
 
     def put(self, request):
-        profile = get_object_or_404(DriverProfile, user=request.user)
+        profile = self.get_driver(request)
 
         guard = _guard_already_approved(profile)
         if guard:
@@ -693,9 +648,7 @@ class OnboardingPhase4View(GenericAPIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
+        data = self.get_validated_data(data=request.data)
 
         # ── Selfie document (Private storage + Pillow validation) ──
         try:

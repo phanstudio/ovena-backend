@@ -3,11 +3,6 @@ from payments import views
 from .callback import korapay, paystack
 
 urlpatterns = [
-    # Sales
-    path("sales/initialize/",          views.SaleInitializeView.as_view(),    name="sale-initialize"),
-    path("sales/<uuid:sale_id>/complete/", views.SaleCompleteView.as_view(),  name="sale-complete"),
-    path("sales/<uuid:sale_id>/refund/",   views.SaleRefundView.as_view(),    name="sale-refund"),
-
     # Wallet
     path("wallet/balance/",            views.WalletBalanceView.as_view(),     name="wallet-balance"),
     path("wallet/withdraw/",           views.RequestWithdrawalView.as_view(),  name="wallet-withdraw"),

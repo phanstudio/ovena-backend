@@ -41,7 +41,7 @@ class ReferralItemSerializer(serializers.ModelSerializer):
             "fraud_status",
         ]
 
-    def get_referee_user_name(self, obj):
+    def get_referee_user_name(self, obj) -> str | None:
         user = obj.referee_user
         if not user:
             return None

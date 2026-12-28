@@ -1,3 +1,6 @@
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
+from common.serializers import EmptySerializer
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from payments.integrations.client import get_payment_client
@@ -14,8 +17,10 @@ from business_api.views import BaseBuisAdminAPIView
 logger = logging.getLogger(__name__)
 
 
+@extend_schema(request=None, responses={200: OpenApiTypes.OBJECT})
 class SaveCardView(GenericAPIView):
     permission_classes = [IsAuthenticated]
+    serializer_class = EmptySerializer
 
     def get_metadata(self, data, request):
         return data

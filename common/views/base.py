@@ -6,7 +6,7 @@ from rest_framework import status
 from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.generics import GenericAPIView
 from rest_framework.pagination import LimitOffsetPagination
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from accounts.models import (
@@ -37,6 +37,21 @@ from authflow.permissions import (
     IsNotSuspended,
 )
 from common.utils.deprecation import emit_deprecation_warning
+from rest_framework.permissions import AllowAny
+
+
+def extract_request_auth(request) -> dict | None:
+    """Return mapping-like request.auth claims if present, else None."""
+    auth = getattr(request, "auth", None)
+    return auth if (auth is not None and hasattr(auth, "get")) else None
+
+
+def extract_active_profile(request) -> str | None:
+    """Return active_profile from JWT auth claims or request attribute."""
+    auth = extract_request_auth(request)
+    return (auth.get("active_profile") if auth else None) or getattr(
+        request, "active_profile", None
+    )
 
 
 class StandardLimitOffsetPagination(LimitOffsetPagination):
@@ -65,11 +80,15 @@ class OvenaBaseAPIView(GenericAPIView):
 
     @staticmethod
     def _requires_suspension_check(perms) -> bool:
-        from rest_framework.permissions import AllowAny
-
         if any(isinstance(p, (IsNotSuspended, AllowAny)) for p in perms):
             return False
         return bool(perms)
+
+    def get_request_auth(self, request=None) -> dict | None:
+        return extract_request_auth(request or self.request)
+
+    def get_active_profile(self, request=None) -> str | None:
+        return extract_active_profile(request or self.request)
 
     def get_validated_data(
         self,
@@ -120,6 +139,26 @@ class BaseAuthenticatedAPIView(OvenaBaseAPIView):
 
     authentication_classes = [CustomJWtAuth]
     permission_classes = [IsAuthenticated]
+    allow_suspended = True
+
+
+class BaseActiveAuthenticatedAPIView(BaseAuthenticatedAPIView):
+    """
+    Any authenticated active-profile user (Customer, Driver, BusinessAdmin,
+    BusinessStaff, or AppAdmin). Doesn't allows suspended users by default so it can
+    serve account status, penalty inspection, appeal submission, and action OTPs.
+    """
+    allow_suspended = False
+
+
+class BasePublicAPIView(OvenaBaseAPIView):
+    """
+    Canonical base view for public / unauthenticated endpoints (health, token
+    refresh/rotation, public webhooks, etc.).
+    """
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
     allow_suspended = True
 
 

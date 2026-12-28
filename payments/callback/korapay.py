@@ -1,5 +1,4 @@
 from django.shortcuts import redirect
-
 from payments.integrations.client import get_payment_client
 
 

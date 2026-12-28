@@ -1,7 +1,10 @@
 from decimal import Decimal
 from django.db.models import Sum, Count, Q
 from django.utils import timezone
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
 from rest_framework.response import Response
+from common.serializers import EmptySerializer
 
 from accounts.models import User, DriverProfile, Business, Branch
 from accounts.models.driver import DriverOnboardingSubmission, DriverDocument
@@ -13,11 +16,13 @@ from admin_api.models import AppAdmin
 from .base import BaseAppAdminAPIView, _AppAdminRoleGuardMixin
 
 
+@extend_schema(responses={200: OpenApiTypes.OBJECT})
 class AdminDashboardStatsView(BaseAppAdminAPIView):
     """
     GET /api/admin/dashboard/stats/
     Comprehensive operational and real-time dashboard statistics.
     """
+    serializer_class = EmptySerializer
 
     def get(self, request):
         now = timezone.now()
@@ -134,11 +139,13 @@ class AdminDashboardStatsView(BaseAppAdminAPIView):
         )
 
 
+@extend_schema(responses={200: OpenApiTypes.OBJECT})
 class AdminFinanceDashboardView(BaseAppAdminAPIView, _AppAdminRoleGuardMixin):
     """
     GET /api/admin/finance/dashboard/
     Financial overview: Revenue today, 7d, 30d, completed/pending payouts, wallet balances.
     """
+    serializer_class = EmptySerializer
     allowed_roles = {
         AppAdmin.Role.FINANCE,
         AppAdmin.Role.OPERATIONS,

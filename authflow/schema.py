@@ -66,3 +66,11 @@ class CustomAppAdminAuthScheme(OpenApiAuthenticationExtension):
 
     def get_security_definition(self, auto_schema):
         return _bearer_jwt()
+
+
+class CustomJWtAuthScheme(OpenApiAuthenticationExtension):
+    target_class = "authflow.authentication.CustomJWtAuth"
+    name = "CustomJWT"
+
+    def get_security_definition(self, auto_schema):
+        return _bearer_jwt()

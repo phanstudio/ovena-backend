@@ -10,7 +10,10 @@
 # add pay all sets all to converted via bulk update 
 
 # referrals/admin_views.py
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
 from rest_framework.response import Response
+from common.serializers import EmptySerializer
 from django.contrib.auth import get_user_model
 from django.db.models import Count, Q
 
@@ -22,7 +25,9 @@ from django.shortcuts import get_object_or_404
 User = get_user_model()
 
 
+@extend_schema(responses={200: OpenApiTypes.OBJECT})
 class AdminReferralUserListView(BaseAppAdminAPIView):
+    serializer_class = EmptySerializer
 
     def get(self, request):
         qs = (
@@ -73,7 +78,9 @@ class AdminReferralPaymentView(BaseAppAdminAPIView):
             "referrals_used": payout.referrals_used,
         })
 
+@extend_schema(responses={200: OpenApiTypes.OBJECT})
 class AdminVerifyPayoutView(BaseAppAdminAPIView):
+    serializer_class = EmptySerializer
 
     def get(self, request, payout_id):
         from referrals.models import ReferralPayout

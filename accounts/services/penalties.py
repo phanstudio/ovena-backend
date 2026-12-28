@@ -33,6 +33,7 @@ from accounts.services.suspensions import (
     bump_penalty_version,
     resolve_business_id_for_user,
 )
+from notifications.services import notify_user
 
 logger = logging.getLogger(__name__)
 
@@ -119,9 +120,7 @@ def _send_penalty_notification(user: User | None, title: str, body: str, data: d
     if not user:
         return
     try:
-        from notifications.services import notify_user
-
-        notify_user(user=user, title=title, body=body, data=data or {})
+        notify_user(user=user, title=title, body=body, payload=data or {})
     except Exception as exc:
         logger.debug("Penalty notification failed for user=%s: %s", getattr(user, "id", None), exc)
 

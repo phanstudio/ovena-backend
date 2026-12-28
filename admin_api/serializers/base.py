@@ -1,31 +1,23 @@
+from typing import Any
 from rest_framework import serializers
 from phonenumber_field.serializerfields import PhoneNumberField
 from accounts.models import User
 from admin_api.models import AppAdmin
 from django.db import transaction
-from accounts.models import DriverProfile, Business
+from accounts.models import Business, BusinessPinResetRequest, DriverProfile
 from accounts.models.driver import DriverDocument, DriverVerification
 from payments.models import Withdrawal
 from accounts.serializers import InS
 
-# class UserInfoSerializer(serializers.Serializer):
-#     id = serializers.IntegerField()
-#     name = serializers.CharField()
 
-# class RegisterBAdminResponseSerializer(serializers.Serializer):
-#     message = serializers.CharField()
-#     refresh = serializers.CharField()
-#     access = serializers.CharField()
-#     user = UserInfoSerializer()
-
-# class OnboardResponseSerializer(serializers.Serializer):
-#     onboarding_step = serializers.IntegerField()
-#     is_onboarding_complete = serializers.BooleanField()
-
-class LoginResponseSerializer(serializers.Serializer):
+class AdminLoginResponseSerializer(serializers.Serializer):
     message = serializers.CharField()
     refresh = serializers.CharField()
     access = serializers.CharField()
+
+
+# Backward-compatible alias (kept out of schema collision by distinct class name)
+LoginResponseSerializer = AdminLoginResponseSerializer
 
 
 class AppAdminLoginSerializer(InS.LoginSerializer):
@@ -54,6 +46,11 @@ class AppAdminProfileSerializer(serializers.ModelSerializer):
     class Meta:
         model = AppAdmin
         fields = ["id", "role", "name"]
+
+
+class AdminUserProfileResponseSerializer(serializers.Serializer):
+    user = UserSerializer()
+    profile = AppAdminProfileSerializer()
 
 class UpdateAppAdminSerializer(serializers.Serializer):
     name = serializers.CharField(required=False, allow_blank=True)
@@ -133,7 +130,7 @@ class AdminUserListSerializer(serializers.ModelSerializer):
         model = User
         fields = ["id", "email", "phone_number", "is_active", "is_staff", "roles"]
 
-    def get_roles(self, obj):
+    def get_roles(self, obj) -> list[str]:
         # Uses the derived roles system (profiles + legacy fallback).
         try:
             return sorted(list(obj.derived_roles))
@@ -191,13 +188,13 @@ class AdminDriverListSerializer(serializers.ModelSerializer):
         creds = self._get_creds(obj)
         return creds.drivers_license if creds else ""
 
-    def get_drivers_license_expiry(self, obj):
+    def get_drivers_license_expiry(self, obj) -> str | None:
         creds = self._get_creds(obj)
         if creds and creds.drivers_license_expiry:
             return creds.drivers_license_expiry.isoformat()
         return None
 
-    def get_is_drivers_license_expired(self, obj):
+    def get_is_drivers_license_expired(self, obj) -> bool | None:
         creds = self._get_creds(obj)
         return creds.is_drivers_license_expired if creds else None
 
@@ -218,7 +215,7 @@ class AdminDriverDetailSerializer(AdminDriverListSerializer):
             "drivers_license_verification",
         ]
 
-    def get_next_of_kin(self, obj):
+    def get_next_of_kin(self, obj) -> dict[str, Any] | None:
         creds = self._get_creds(obj)
         if not creds:
             return None
@@ -227,7 +224,7 @@ class AdminDriverDetailSerializer(AdminDriverListSerializer):
             "phone_number": creds.next_of_kin_phone,
         }
 
-    def get_drivers_license_verification(self, obj):
+    def get_drivers_license_verification(self, obj) -> dict[str, Any] | None:
         ver = next(
             (
                 v
@@ -277,7 +274,7 @@ class AdminBusinessListSerializer(serializers.ModelSerializer):
             "admin_user",
         ]
 
-    def get_admin_user(self, obj):
+    def get_admin_user(self, obj) -> dict[str, Any] | None:
         try:
             admin = obj.admin
         except Exception:
@@ -289,6 +286,71 @@ class AdminBusinessListSerializer(serializers.ModelSerializer):
 
 class AdminBusinessUpdateSerializer(serializers.Serializer):
     onboarding_complete = serializers.BooleanField(required=False)
+
+
+class AdminBusinessPinResetListSerializer(serializers.ModelSerializer):
+    business_name = serializers.CharField(source="business.business_name", read_only=True)
+    business_admin_email = serializers.EmailField(source="business_admin.user.email", read_only=True)
+    admin_message = serializers.SerializerMethodField()
+
+    class Meta:
+        model = BusinessPinResetRequest
+        fields = [
+            "id",
+            "business_id",
+            "business_name",
+            "business_admin_id",
+            "business_admin_email",
+            "contact_phone",
+            "status",
+            "reason",
+            "contact_confirmed",
+            "reviewer_note",
+            "reviewed_by_id",
+            "reviewed_at",
+            "expires_at",
+            "completed_at",
+            "created_at",
+            "admin_message",
+        ]
+
+    def get_admin_message(self, obj) -> str:
+        phone = obj.contact_phone or "their registered phone number"
+        return (
+            f"Contact the business admin at {phone} first to verify this PIN reset request "
+            f"before approving."
+        )
+
+
+class AdminBusinessPinResetReviewSerializer(serializers.Serializer):
+    decision = serializers.ChoiceField(choices=["approved", "rejected"])
+    contact_confirmed = serializers.BooleanField(required=False, default=False)
+    reviewer_note = serializers.CharField(required=False, allow_blank=True, default="")
+    freeze_withdrawals = serializers.BooleanField(required=False, default=False)
+    revoke_tokens = serializers.BooleanField(required=False, default=False)
+
+    def validate(self, attrs):
+        if attrs["decision"] == "approved" and not attrs.get("contact_confirmed"):
+            raise serializers.ValidationError(
+                {
+                    "contact_confirmed": (
+                        "You must confirm that you contacted the business admin on their "
+                        "registered phone number before approving."
+                    )
+                }
+            )
+        return attrs
+
+
+class AdminBusinessWithdrawalFreezeSerializer(serializers.Serializer):
+    reason = serializers.CharField(allow_blank=False)
+    duration_days = serializers.IntegerField(required=False, min_value=1, allow_null=True)
+    expires_at = serializers.DateTimeField(required=False, allow_null=True)
+    revoke_tokens = serializers.BooleanField(required=False, default=False)
+
+
+class AdminBusinessWithdrawalUnfreezeSerializer(serializers.Serializer):
+    reason = serializers.CharField(required=False, allow_blank=True, default="")
 
 
 class AdminWithdrawalSerializer(serializers.ModelSerializer):
@@ -322,13 +384,13 @@ class AdminWithdrawalSerializer(serializers.ModelSerializer):
             "completed_at",
         ]
 
-    def get_amount_ngn(self, obj):
+    def get_amount_ngn(self, obj) -> float | None:
         try:
             return obj.amount / 100
         except Exception:
             return None
 
-    def get_ledger_role(self, obj):
+    def get_ledger_role(self, obj) -> str:
         try:
             if obj.ledger_entry_id and obj.ledger_entry:
                 return obj.ledger_entry.role

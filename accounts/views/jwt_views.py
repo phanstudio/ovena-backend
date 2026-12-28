@@ -1,7 +1,6 @@
-from rest_framework.views import APIView
-from rest_framework.generics import GenericAPIView
+from rest_framework import serializers, status
 from rest_framework.response import Response
-from rest_framework import status
+from common.views import BasePublicAPIView, BaseAuthenticatedAPIView
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.exceptions import TokenError
 from accounts.serializers import InS
@@ -17,8 +16,21 @@ from common.utils.deprecation import deprecated
 User = get_user_model()
 
 
+class RefreshTokenRequestSerializer(serializers.Serializer):
+    refresh = serializers.CharField()
 
-class RefreshTokenView(APIView):
+
+class DevLoginRequestSerializer(serializers.Serializer):
+    phone_number = serializers.CharField(required=False, allow_blank=True)
+    email = serializers.EmailField(required=False, allow_blank=True)
+
+
+class HealthResponseSerializer(serializers.Serializer):
+    message = serializers.CharField()
+
+
+class RefreshTokenView(BasePublicAPIView):
+    serializer_class = RefreshTokenRequestSerializer
     def post(self, request):
         refresh_token = request.data.get("refresh")
         if not refresh_token:
@@ -33,7 +45,8 @@ class RefreshTokenView(APIView):
             return Response({"error": "User not found"}, status=status.HTTP_401_UNAUTHORIZED)
 
 
-class RotateTokenView(APIView):
+class RotateTokenView(BasePublicAPIView):
+    serializer_class = RefreshTokenRequestSerializer
     def post(self, request):
         refresh_token = request.data.get("refresh")
         if not refresh_token:
@@ -48,18 +61,15 @@ class RotateTokenView(APIView):
             return Response({"error": "User not found"}, status=status.HTTP_401_UNAUTHORIZED)
 
 
-class LogoutView(GenericAPIView):
+class LogoutView(BaseAuthenticatedAPIView):
     serializer_class = InS.LogoutSerializer
-    # permission_classes = [IsAuthenticated] not sure if we need is authenticated
     def post(self, request):
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        vd = serializer.validated_data
+        vd = self.get_validated_data(data=request.data)
 
         try:
             token = RefreshToken(vd["refresh"])
-            # if str(token["user_id"]) != str(request.user.id):
-            #     return Response({"error": "Token mismatch"}, status=400)
+            if str(token["user_id"]) != str(request.user.id):
+                return Response({"error": "Token mismatch"}, status=400)
             token.blacklist()
         except Exception as e:
             print(f"error: Invalid token: {e}")
@@ -70,7 +80,8 @@ class LogoutView(GenericAPIView):
     "Developer-only passwordless login endpoint; disabled when DEBUG=False. Use OTP or profile login endpoints.",
     remove_after="2027-01-01",
 )
-class LogInView(APIView):
+class LogInView(BasePublicAPIView):
+    serializer_class = DevLoginRequestSerializer
     def post(self, request):
         if not settings.DEBUG:
             return Response(
@@ -102,6 +113,7 @@ class LogInView(APIView):
             "access": token["access"],
         }, status=200)
 
-class Health(APIView):
+class Health(BasePublicAPIView):
+    serializer_class = HealthResponseSerializer
     def get(self, _request):
         return Response({"message": "healthy"}, status=200)

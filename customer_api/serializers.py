@@ -1,3 +1,5 @@
+from typing import Any
+from drf_spectacular.utils import extend_schema_serializer
 from rest_framework import serializers
 from menu.models import Order, OrderItem, Branch
 from accounts.models import BranchOperatingHours
@@ -59,10 +61,10 @@ class OrderHistorySerializer(serializers.ModelSerializer):
             obj._item_count = len(obj.items.all())
         return obj._item_count
 
-    def get_extra_items(self, obj):
+    def get_extra_items(self, obj) -> int:
         return max(self._item_count(obj) - 1, 0)
 
-    def get_product_name(self, obj):
+    def get_product_name(self, obj) -> str | None:
         item = self._first_item(obj)
 
         if not item:
@@ -72,7 +74,7 @@ class OrderHistorySerializer(serializers.ModelSerializer):
         menu_item = snap.get("menu_item") or {}
         return menu_item.get("name")
 
-    def get_product_image(self, obj):
+    def get_product_image(self, obj) -> str | None:
         item = self._first_item(obj)
 
         if not item:
@@ -90,7 +92,7 @@ class OrderItemSerializer(serializers.ModelSerializer):
         model = OrderItem
         fields = ["quantity", "line_total", "snapshot", "addtional_note"]
 
-    def get_snapshot(self, obj):
+    def get_snapshot(self, obj) -> dict[str, Any]:
         snap = obj.snapshot or {}
 
         return {
@@ -186,6 +188,7 @@ class FavoriteCreateSerializer(serializers.Serializer):
     branch_id = serializers.IntegerField()
 
 
+@extend_schema_serializer(component_name="CustomerFavoriteMenuItem")
 class MenuItemSerializer(serializers.ModelSerializer):
     # is_available = serializers.SerializerMethodField()
 
@@ -222,7 +225,7 @@ class FavoriteListSerializer(serializers.ModelSerializer):
         model = FavoriteMenuItem
         fields = ["menu_item", "created_at", "buisness_id"]
     
-    def get_buisness_id(self, obj):
+    def get_buisness_id(self, obj) -> int | None:
         try:
             return obj.branch.business.id if obj.branch else None
         except Exception:
@@ -244,7 +247,7 @@ class OperatingHoursSerializer(serializers.ModelSerializer):
         model = BranchOperatingHours
         fields = ["day", "open_time", "close_time", "name"]
     
-    def get_name(self, obj):
+    def get_name(self, obj) -> str:
         return obj.get_day_display()
 
 
@@ -288,7 +291,7 @@ class StoreDetailsSerializer(serializers.ModelSerializer):
             "how_we_calculate_ratings",
         ]
     
-    def get_how_we_calculate_ratings(self, obj):
+    def get_how_we_calculate_ratings(self, obj) -> str:
         return "We calculate our ratngs through, user feedback plus how popular the business is."
 
 
@@ -319,7 +322,7 @@ class AccountDetailSerializer(serializers.ModelSerializer):
         model = UserAccount
         fields = ["bank_code", "bank_name", "bank_account_number", "bank_account_name"]
 
-    def get_bank_account_number(self, obj):
+    def get_bank_account_number(self, obj) -> str:
         if not obj.bank_account_number:
             return ""
 

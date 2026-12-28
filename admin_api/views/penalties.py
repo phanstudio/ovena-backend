@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.exceptions import NotFound
 from rest_framework.response import Response
 
@@ -26,6 +26,9 @@ from accounts.services.penalties import (
 )
 from admin_api.models import AppAdmin
 from .base import BaseAppAdminAPIView, _AppAdminRoleGuardMixin
+
+class AdminReasonSerializer(serializers.Serializer):
+    reason = serializers.CharField(required=False, allow_blank=True)
 
 
 class AdminPenaltyListCreateView(BaseAppAdminAPIView, _AppAdminRoleGuardMixin):
@@ -101,6 +104,7 @@ class AdminPenaltyVoidView(BaseAppAdminAPIView, _AppAdminRoleGuardMixin):
     """
     POST /api/admin/penalties/<penalty_id>/void/
     """
+    serializer_class = AdminReasonSerializer
 
     allowed_roles = {
         AppAdmin.Role.SUPERVISOR,
@@ -199,6 +203,7 @@ class AdminSuspensionLiftView(BaseAppAdminAPIView, _AppAdminRoleGuardMixin):
     """
     POST /api/admin/suspensions/<suspension_id>/lift/
     """
+    serializer_class = AdminReasonSerializer
 
     allowed_roles = {
         AppAdmin.Role.OPERATIONS,
@@ -277,6 +282,7 @@ class AdminIdentityBanLiftView(BaseAppAdminAPIView, _AppAdminRoleGuardMixin):
     """
     POST /api/admin/identity-bans/<cluster_id>/lift/
     """
+    serializer_class = AdminReasonSerializer
 
     allowed_roles = {
         AppAdmin.Role.ADMIN,
@@ -303,6 +309,7 @@ class AdminAppealListView(BaseAppAdminAPIView, _AppAdminRoleGuardMixin):
     """
     GET /api/admin/appeals/  -> List appeals (?status=pending)
     """
+    serializer_class = AppealSerializer
 
     allowed_roles = {
         AppAdmin.Role.SUPPORT,

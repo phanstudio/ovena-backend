@@ -5,10 +5,11 @@ from django.db.models.functions import Coalesce, TruncDay, TruncWeek, TruncHour
 from django.utils import timezone
 from django.shortcuts import get_object_or_404
 
-from rest_framework import status
+from drf_spectacular.types import OpenApiTypes
+from rest_framework import serializers, status
 from rest_framework.response import Response
-from rest_framework.views import APIView
 from rest_framework.generics import GenericAPIView
+from common.serializers import DetailResponseSerializer, EmptySerializer
 
 from rest_framework.exceptions import PermissionDenied, NotFound
 from rest_framework.pagination import LimitOffsetPagination
@@ -18,6 +19,7 @@ from accounts.models import (
     BusinessAdmin, PrimaryAgent,
     BusinessPayoutAccount, User, 
     BusinessSubscription,
+    BusinessPinResetRequest,
     PrimaryAgentAction,
 )
 from accounts.serializers import InS as acInS
@@ -62,7 +64,22 @@ import zlib
 from datetime import datetime, timedelta
 from drf_spectacular.utils import extend_schema  # type: ignore
 from accounts.models import record_primary_agent_history
+from common.views import (
+    BaseBusinessAdminAPIView,
+    BaseBusinessAgentBranchAPIView,
+    BaseBusinessStaffAPIView,
+    StandardLimitOffsetPagination,
+)
+from accounts.services.security_guards import set_security_cooldown
+from admin_api.models import AppAdmin
+from common.phone.utils import get_phone_number
+from notifications.services import notify_app_admins, notify_user
 
+# Backward-compatible aliases for legacy misspelled names
+AbstractBuStAdBranchView = BaseBusinessAgentBranchAPIView
+businessLimitOffsetPagination = StandardLimitOffsetPagination
+BaseBuisAdminAPIView = BaseBusinessAdminAPIView
+BaseBusiStaffAPIView = BaseBusinessStaffAPIView
 
 def _decimal_sum(field_name: str):
     return Coalesce(
@@ -164,21 +181,6 @@ def decode_dict(data: bytes) -> dict:
     unpacked = zlib.decompress(data)
     return msgpack.unpackb(unpacked, raw=False)
 
-
-from common.views import (
-    BaseBusinessAdminAPIView,
-    BaseBusinessAgentBranchAPIView,
-    BaseBusinessStaffAPIView,
-    StandardLimitOffsetPagination,
-)
-
-# Backward-compatible aliases for legacy misspelled names
-AbstractBuStAdBranchView = BaseBusinessAgentBranchAPIView
-businessLimitOffsetPagination = StandardLimitOffsetPagination
-BaseBuisAdminAPIView = BaseBusinessAdminAPIView
-BaseBusiStaffAPIView = BaseBusinessStaffAPIView
-
-
 class SendVerifyView(BaseBuisAdminAPIView):
     otp_purpose = OTPPurpose.BUSINESS_ACTION
 
@@ -263,6 +265,7 @@ class BranchCreateUpdateView(BaseBuisAdminAPIView):
 
 class BranchListView(BaseBuisAdminAPIView):
     pagination_class = businessLimitOffsetPagination
+    serializer_class = OpS.BranchlistSerializer
 
     def get(self, request):
         buisness_admin = self.get_buisnessadmn(request)
@@ -366,7 +369,9 @@ class StaffListView(BaseBuisAdminAPIView):
         )
 
 
+@extend_schema(responses={204: None})
 class DeleteBranchView(BaseBuisAdminAPIView):
+    serializer_class = EmptySerializer
     def delete(self, request, branch_id):
         buisness_admin = self.get_buisnessadmn(request)
         Branch.objects.filter(id=branch_id, business=buisness_admin.business).delete()
@@ -557,6 +562,7 @@ class BranchOperatingHoursView(AbstractBuStAdBranchView):
 
 # i can add celery to close automatically; #:attention
 class BranchClosedView(AbstractBuStAdBranchView):
+    serializer_class = acInS.BranchClosedSerializer
     # @extend_schema(
     #     responses=acInS.BranchOperatingHoursSerializer,
     #     description="Update branch details."
@@ -595,6 +601,7 @@ class BranchClosedView(AbstractBuStAdBranchView):
 
 
 class BranchClosedAllView(BaseBuisAdminAPIView):
+    serializer_class = acInS.BranchClosedSerializer
     def patch(self, request, *args, **kwargs):
         serializer = acInS.BranchClosedSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -617,6 +624,7 @@ class BranchClosedAllView(BaseBuisAdminAPIView):
 
 
 class RestaurantPaymentView(SendVerifyView):
+    serializer_class = acInS.RestaurantPaymentSerializer
     def get(self, request):
         user = request.user
         try:
@@ -683,9 +691,24 @@ class RestaurantPaymentReceiverView(BaseBuisAdminAPIView):
         return Response({"detail": "Payment info updated."})
 
 
-class BusinessWalletBalanceView(APIView):
-    authentication_classes = [CustomBAdminAuth]
-    permission_classes = [IsBusinessAdmin]
+class BusinessWalletWithdrawalRequestSerializer(serializers.Serializer):
+    amount_kobo = serializers.IntegerField(min_value=1)
+    strategy = serializers.ChoiceField(choices=["batch", "realtime"], required=False)
+    transaction_pin = serializers.CharField(required=False, allow_blank=True)
+
+
+class UpdateBusinessImagesSerializer(serializers.Serializer):
+    business_image = serializers.ImageField(required=False)
+    business_logo = serializers.ImageField(required=False)
+
+
+class BusinessBannerManageSerializer(serializers.Serializer):
+    business_banner = serializers.CharField(required=False, allow_blank=True)
+
+
+@extend_schema(responses={200: OpenApiTypes.OBJECT})
+class BusinessWalletBalanceView(BaseBuisAdminAPIView):
+    serializer_class = EmptySerializer
 
     def get(self, request):
         return Response(
@@ -694,6 +717,7 @@ class BusinessWalletBalanceView(APIView):
 
 
 class BusinessWalletWithdrawalView(BaseBuisAdminAPIView):
+    serializer_class = BusinessWalletWithdrawalRequestSerializer
     def post(self, request):
         business_admin = get_object_or_404(BusinessAdmin, user=request.user)
         amount_kobo = request.data.get("amount_kobo")
@@ -774,7 +798,9 @@ class BusinessWalletWithdrawalView(BaseBuisAdminAPIView):
             return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
 
+@extend_schema(responses={200: OpenApiTypes.OBJECT})
 class BuisnessWithdrawEligibilityView(BaseBuisAdminAPIView):
+    serializer_class = DetailResponseSerializer
     def get(self, request):
         decision = evaluate_eligibility(
             user=request.user,
@@ -791,9 +817,9 @@ class BuisnessWithdrawEligibilityView(BaseBuisAdminAPIView):
         return Response({"detail": "Withdrawal eligibility", "data": payload})
 
 
-class BusinessWalletWithdrawalHistoryView(APIView):
-    authentication_classes = [CustomBAdminAuth]
-    permission_classes = [IsBusinessAdmin]
+@extend_schema(responses={200: OpenApiTypes.OBJECT})
+class BusinessWalletWithdrawalHistoryView(BaseBuisAdminAPIView):
+    serializer_class = EmptySerializer
 
     def get(self, request):
         withdrawals = (
@@ -868,7 +894,6 @@ class BusinessDashboardView(BaseBuisAdminAPIView):
             "has_transaction_pin": business_admin.has_transaction_pin,
         }
         return Response({"detail": "Business dashboard", "data": data})
-
 
 
 class BusinessStaffDashboardView(BaseBusiStaffAPIView):
@@ -1073,6 +1098,219 @@ class BusinessTransactionPinView(BaseBuisAdminAPIView):
         )
 
 
+class BusinessPinResetRequestView(BaseBuisAdminAPIView):
+    """
+    GET  /api/business/wallet/transaction-pin/reset/request/ -> Check latest PIN reset request status.
+    POST /api/business/wallet/transaction-pin/reset/request/ -> Submit 2-step admin-verified PIN reset request.
+    """
+
+    serializer_class = InS.BusinessPinResetRequestInputSerializer
+
+    def get(self, request):
+        business_admin = self.get_buisnessadmn(request)
+        latest = (
+            BusinessPinResetRequest.objects.filter(business_admin=business_admin)
+            .order_by("-created_at")
+            .first()
+        )
+        if not latest:
+            return Response({"detail": "No PIN reset request found", "data": None})
+
+        if latest.status == BusinessPinResetRequest.STATUS_APPROVED and not latest.is_approval_valid:
+            latest.status = BusinessPinResetRequest.STATUS_EXPIRED
+            latest.save(update_fields=["status", "updated_at"])
+
+        return Response(
+            {
+                "detail": "PIN reset request status",
+                "data": {
+                    "id": latest.id,
+                    "status": latest.status,
+                    "contact_phone": latest.contact_phone,
+                    "contact_confirmed": latest.contact_confirmed,
+                    "reviewer_note": latest.reviewer_note,
+                    "expires_at": latest.expires_at,
+                    "created_at": latest.created_at,
+                },
+            }
+        )
+
+    def post(self, request):
+        business_admin = self.get_buisnessadmn(request)
+        business = business_admin.business
+        if not business:
+            return Response(
+                {"error": "No business associated with this account."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        vd = self.get_validated_data()
+
+        existing = (
+            BusinessPinResetRequest.objects.filter(
+                business_admin=business_admin,
+                status__in=[
+                    BusinessPinResetRequest.STATUS_PENDING,
+                    BusinessPinResetRequest.STATUS_APPROVED,
+                ],
+            )
+            .order_by("-created_at")
+            .first()
+        )
+        if existing:
+            if existing.status == BusinessPinResetRequest.STATUS_APPROVED and not existing.is_approval_valid:
+                existing.status = BusinessPinResetRequest.STATUS_EXPIRED
+                existing.save(update_fields=["status", "updated_at"])
+            else:
+                return Response(
+                    {
+                        "error": f"You already have an active PIN reset request (status: {existing.status}).",
+                        "request_id": existing.id,
+                        "status": existing.status,
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
+
+        contact_phone = get_phone_number(request.user) or str(business.phone_number or "")
+        reset_req = BusinessPinResetRequest.objects.create(
+            business_admin=business_admin,
+            business=business,
+            reason=vd.get("reason", ""),
+            contact_phone=contact_phone,
+        )
+
+        # 1. Immediately alert the Business Admin so they are aware of the request
+        try:
+            notify_user(
+                user=request.user,
+                title="Transaction PIN Reset Requested",
+                body=(
+                    "A transaction PIN reset request has been submitted for your business account. "
+                    "An Ovena admin will contact you on your registered phone number before approving. "
+                    "If you did not initiate this request, contact support immediately to freeze withdrawals."
+                ),
+                notification_type="security",
+                payload={"request_id": reset_req.id, "type": "business_pin_reset_requested"},
+            )
+        except Exception:
+            pass
+
+        # 2. Bulk-notify eligible AppAdmins with the verified contact number and call-first instruction
+        try:
+            notify_app_admins(
+                roles=(
+                    AppAdmin.Role.ADMIN,
+                    AppAdmin.Role.OWNER,
+                    AppAdmin.Role.SUPERVISOR,
+                    AppAdmin.Role.OPERATIONS,
+                    AppAdmin.Role.FINANCE,
+                ),
+                title="Business PIN Reset Request — Contact Required",
+                body=(
+                    f"{business.business_name} requested a transaction PIN reset. "
+                    f"Contact the business admin at {contact_phone or 'their registered number'} "
+                    f"first to verify identity before approving."
+                ),
+                notification_type="security",
+                payload={
+                    "request_id": reset_req.id,
+                    "business_id": business.id,
+                    "contact_phone": contact_phone,
+                    "type": "admin_business_pin_reset_review",
+                },
+            )
+        except Exception:
+            pass
+
+        return Response(
+            {
+                "detail": (
+                    "PIN reset request submitted. An admin will contact you on your registered phone "
+                    "number to verify your identity before approving."
+                ),
+                "data": {
+                    "id": reset_req.id,
+                    "status": reset_req.status,
+                    "contact_phone": reset_req.contact_phone,
+                    "created_at": reset_req.created_at,
+                },
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class BusinessPinResetConfirmView(BaseBuisAdminAPIView):
+    """
+    POST /api/business/wallet/transaction-pin/reset/confirm/
+    Step 2: Set a new transaction PIN after AppAdmin approval.
+    Enforces/refreshes a 24-hour withdrawal cooldown.
+    """
+
+    serializer_class = InS.BusinessPinResetConfirmInputSerializer
+
+    def post(self, request):
+        
+
+        business_admin = self.get_buisnessadmn(request)
+        vd = self.get_validated_data()
+
+        reset_req = (
+            BusinessPinResetRequest.objects.filter(
+                business_admin=business_admin,
+                status=BusinessPinResetRequest.STATUS_APPROVED,
+            )
+            .order_by("-reviewed_at", "-created_at")
+            .first()
+        )
+        if not reset_req:
+            return Response(
+                {
+                    "error": (
+                        "No approved PIN reset request found. Submit a reset request and wait "
+                        "for admin verification first."
+                    )
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        if not reset_req.is_approval_valid:
+            reset_req.status = BusinessPinResetRequest.STATUS_EXPIRED
+            reset_req.save(update_fields=["status", "updated_at"])
+            return Response(
+                {"error": "Your approved PIN reset request has expired. Please submit a new request."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        with transaction.atomic():
+            business_admin.set_transaction_pin(vd["pin"])
+            business_admin.save(update_fields=["transaction_pin_hash"])
+
+            reset_req.status = BusinessPinResetRequest.STATUS_COMPLETED
+            reset_req.completed_at = timezone.now()
+            reset_req.save(update_fields=["status", "completed_at", "updated_at"])
+
+        set_security_cooldown(
+            request.user,
+            hours=24,
+            reason="Business transaction PIN reset completed",
+            ip_address=request.META.get("REMOTE_ADDR"),
+        )
+
+        return Response(
+            {
+                "detail": (
+                    "Transaction PIN reset successfully. A 24-hour security cooldown has been "
+                    "applied to withdrawals."
+                ),
+                "data": {
+                    "has_transaction_pin": True,
+                    "withdrawal_cooldown_hours": 24,
+                },
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
 class BusinessTransactionHistoryView(BaseBuisAdminAPIView):
     serializer_class = InS.BusinessTransactionHistoryQuerySerializer
     pagination_class = businessLimitOffsetPagination
@@ -1152,6 +1390,7 @@ class BusinessTransactionHistoryView(BaseBuisAdminAPIView):
 
 
 class UpdateBusinessImagesView(BaseBuisAdminAPIView, ImageMixin, BulkS3ImageManagedMixin):
+    serializer_class = UpdateBusinessImagesSerializer
     
     def patch(self, request):
         business_admin = self.get_buisnessadmn(request)
@@ -1226,6 +1465,7 @@ class UpdateBusinessImagesView(BaseBuisAdminAPIView, ImageMixin, BulkS3ImageMana
 class BuisnessBannerManageView(BaseBuisAdminAPIView):
     permission_classes = [HasFeature]
     required_feature = ON_BANNER
+    serializer_class = BusinessBannerManageSerializer
 
     def post(self, request):
         business_admin = self.get_buisnessadmn(request)

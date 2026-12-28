@@ -137,8 +137,11 @@ class BaseSupportTicketViewSet(
     create_serializer = None
     message_serializer = None
     message_create_serializer = None
+    queryset = SupportTicket.objects.none()
 
     def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):
+            return SupportTicket.objects.none()
         qs = (
             SupportTicket.objects.filter(
                 owner=self.request.user,

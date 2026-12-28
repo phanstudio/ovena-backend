@@ -1,4 +1,6 @@
 from decimal import Decimal
+from typing import Any
+from drf_spectacular.utils import extend_schema_serializer
 from rest_framework import serializers
 from accounts.models import DriverAvailability
 from payments.models import LedgerEntry, Withdrawal
@@ -29,6 +31,7 @@ class DriverProfileSerializer(serializers.Serializer):
     is_drivers_license_expired = serializers.BooleanField(read_only=True, required=False, allow_null=True)
 
 
+@extend_schema_serializer(component_name="DriverAvailabilitySlot")
 class AvailabilitySlotSerializer(serializers.ModelSerializer):
     class Meta:
         model = DriverAvailability
@@ -51,11 +54,22 @@ class WalletSerializer(serializers.Serializer):
 
 class EarningsSummarySerializer(serializers.Serializer):
     total_earned = serializers.DecimalField(max_digits=12, decimal_places=2)
+    today_earned = serializers.DecimalField(max_digits=12, decimal_places=2)
     total_withdrawn = serializers.DecimalField(max_digits=12, decimal_places=2)
     available_balance = serializers.DecimalField(max_digits=12, decimal_places=2)
     pending_balance = serializers.DecimalField(max_digits=12, decimal_places=2)
     period_start = serializers.DateTimeField(allow_null=True)
     period_end = serializers.DateTimeField(allow_null=True)
+
+
+class DriverDailyEarningsSerializer(serializers.Serializer):
+    date = serializers.DateField()
+    total_earned = serializers.DecimalField(max_digits=12, decimal_places=2)
+    deliveries_count = serializers.IntegerField()
+    available_balance = serializers.DecimalField(max_digits=12, decimal_places=2)
+    pending_balance = serializers.DecimalField(max_digits=12, decimal_places=2)
+    period_start = serializers.DateTimeField()
+    period_end = serializers.DateTimeField()
 
 
 class LedgerEntrySerializer(serializers.ModelSerializer):
@@ -79,19 +93,19 @@ class LedgerEntrySerializer(serializers.ModelSerializer):
             "created_at",
         ]
 
-    def get_amount(self, obj):
+    def get_amount(self, obj) -> Decimal:
         return Decimal(obj.amount or 0) / Decimal("100")
 
-    def get_status(self, _obj):
+    def get_status(self, _obj) -> str:
         return "posted"
 
-    def get_source_type(self, obj):
+    def get_source_type(self, obj) -> str:
         return "sale" if obj.sale_id else "withdrawal"
 
-    def get_source_id(self, obj):
+    def get_source_id(self, obj) -> str:
         return str(obj.sale_id or "")
 
-    def get_metadata(self, obj):
+    def get_metadata(self, obj) -> dict[str, Any]:
         return {"role": obj.role, "notes": obj.notes}
 
 
@@ -138,10 +152,10 @@ class WithdrawalRequestSerializer(serializers.ModelSerializer):
             "paid_at",
         ]
 
-    def get_amount(self, obj):
+    def get_amount(self, obj) -> Decimal:
         return Decimal(obj.amount or 0) / Decimal("100")
 
-    def get_bank_snapshot(self, obj):
+    def get_bank_snapshot(self, obj) -> dict[str, Any]:
         return {
             "provider": obj.provider,
             "recipient_code": obj.paystack_recipient_code,
@@ -150,18 +164,22 @@ class WithdrawalRequestSerializer(serializers.ModelSerializer):
             "account_name": obj.destination_account_name,
         }
 
-    def get_review_snapshot(self, obj):
+    def get_review_snapshot(self, obj) -> dict[str, Any]:
         return {"strategy": obj.strategy}
 
-    def get_payment_withdrawal(self, obj):
+    def get_payment_withdrawal(self, obj) -> str:
         return str(obj.id)
 
-    def get_needs_manual_review(self, obj):
+    def get_needs_manual_review(self, obj) -> bool:
         return obj.status == "failed"
 
 
 class AnalysisPerformanceQuerySerializer(serializers.Serializer):
-    range = serializers.ChoiceField(choices=["7d", "30d", "90d", "custom"], required=False, default="30d")
+    range = serializers.ChoiceField(
+        choices=["today", "1d", "7d", "30d", "90d", "custom"],
+        required=False,
+        default="30d",
+    )
     from_date = serializers.DateField(required=False, allow_null=True)
     to_date = serializers.DateField(required=False, allow_null=True)
     granularity = serializers.ChoiceField(choices=["day", "week"], required=False, default="day")

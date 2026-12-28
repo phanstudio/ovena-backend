@@ -46,6 +46,10 @@ urlpatterns = [
     path("employees/businesses/<int:business_id>/status/", views.AdminBusinessStatusView.as_view(), name="admin-business-status"),
     path("employees/businesses/<int:business_id>/commission/", views.AdminBusinessCommissionView.as_view(), name="admin-business-commission"),
     path("employees/businesses/<int:business_id>/images/", views.AdminBusinessImagesManageView.as_view(), name="admin-business-images"),
+    path("employees/businesses/<int:business_id>/withdrawals/freeze/", views.AdminBusinessWithdrawalFreezeView.as_view(), name="admin-business-withdrawals-freeze"),
+    path("employees/businesses/<int:business_id>/withdrawals/unfreeze/", views.AdminBusinessWithdrawalUnfreezeView.as_view(), name="admin-business-withdrawals-unfreeze"),
+    path("employees/businesses/pin-resets/", views.AdminBusinessPinResetListView.as_view(), name="admin-business-pin-resets"),
+    path("employees/businesses/pin-resets/<int:request_id>/review/", views.AdminBusinessPinResetReviewView.as_view(), name="admin-business-pin-reset-review"),
 
     # image management
     path("images/", views.AdminImageListCreateView.as_view(), name="admin-images"),

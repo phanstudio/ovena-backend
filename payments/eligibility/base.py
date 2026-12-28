@@ -177,6 +177,12 @@ class BusinessWithdrawalEvaluator(WithdrawalEligibilityEvaluator):
             # fail open here and tighten once onboarding is enforced.
             return True
 
+    def _check_security_cooldown(self) -> bool:
+        from accounts.services.security_guards import is_security_cooldown_active
+
+        is_active, _ = is_security_cooldown_active(self.user)
+        return not is_active
+
     def _check_not_withdrawal_restricted(self) -> bool:
         from accounts.services.suspensions import is_restricted, resolve_business_id_for_user
         from accounts.services.profiles import PROFILE_BUSINESS_ADMIN
@@ -194,6 +200,7 @@ class BusinessWithdrawalEvaluator(WithdrawalEligibilityEvaluator):
 
         extra = {
             "kyc_complete": self._check_kyc_complete(),
+            "security_cooldown_ok": self._check_security_cooldown(),
             "not_withdrawal_restricted": self._check_not_withdrawal_restricted(),
         }
 

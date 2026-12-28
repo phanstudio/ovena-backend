@@ -1,8 +1,8 @@
 # referrals/views.py
 from rest_framework import permissions, status
 from rest_framework.response import Response
-from rest_framework.views import APIView
 from rest_framework.generics import ListAPIView
+from common.views import OvenaBaseAPIView, BaseActiveAuthenticatedAPIView
 from django.core.exceptions import ValidationError as DjangoValidationError
 
 from referrals.models import ProfileReferral
@@ -20,13 +20,11 @@ from common.customer.view import BaseCustomerAPIView
 from rest_framework.exceptions import NotFound
 
 
-class ApplyReferralCodeView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+class ApplyReferralCodeView(BaseActiveAuthenticatedAPIView):
+    serializer_class = ApplyReferralCodeSerializer
 
     def post(self, request):
-        s = ApplyReferralCodeSerializer(data=request.data)
-        s.is_valid(raise_exception=True)
-        vd = s.validated_data
+        vd = self.get_validated_data(data=request.data)
         profile_type = vd.get("profile_type", ROLE_CUSTOMER)
 
         if profile_type not in SUPPORTED_REFEREE_ROLES:
@@ -73,8 +71,9 @@ class ApplyReferralCodeView(APIView):
         )
 
 
-class MyReferralStatusView(APIView):
+class MyReferralStatusView(OvenaBaseAPIView):
     permission_classes = [permissions.IsAuthenticated]
+    serializer_class = MyReferralStatusSerializer
 
     def get_profile(self, request):
         profile_type = request.query_params.get("profile_type", ROLE_CUSTOMER)

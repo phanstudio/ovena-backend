@@ -1,9 +1,12 @@
 from django.db.models import Count, Q, OuterRef, Subquery
 from django.utils import timezone
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
+from rest_framework import serializers, status
 from rest_framework.generics import ListAPIView
 from rest_framework.response import Response
-from rest_framework import status
 from rest_framework.exceptions import NotFound
+from common.serializers import EmptySerializer
 
 from accounts.models import User, DriverProfile
 from accounts.models.driver import DriverOnboardingSubmission, DriverDocument
@@ -46,6 +49,16 @@ def _annotated_drivers_queryset(*select_related_fields: str):
             ),
         )
     )
+
+
+class AdminDriverOnboardingReviewSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(
+        choices=[
+            DriverOnboardingSubmission.STATUS_APPROVED,
+            DriverOnboardingSubmission.STATUS_REJECTED,
+        ]
+    )
+    reviewer_note = serializers.CharField(required=False, allow_blank=True)
 
 
 class AdminDriverListView(BaseAppAdminAPIView, ListAPIView):
@@ -141,6 +154,7 @@ class AdminDriverOnboardingReviewView(BaseAppAdminAPIView, _AppAdminRoleGuardMix
     POST /api/admin/employees/drivers/<driver_id>/onboarding/review/
     Approve/reject the most recent submitted onboarding submission for a driver.
     """
+    serializer_class = AdminDriverOnboardingReviewSerializer
     allowed_roles = {
         AppAdmin.Role.SUPPORT,
         AppAdmin.Role.SUPERVISOR,
@@ -204,11 +218,13 @@ class AdminDriverOnboardingReviewView(BaseAppAdminAPIView, _AppAdminRoleGuardMix
         )
 
 
+@extend_schema(request=None, responses={200: OpenApiTypes.OBJECT})
 class ApproveDriverView(BaseAppAdminAPIView, _AppAdminRoleGuardMixin):
     """
     POST /api/admin/employees/drivers/<driver_id>/approve/
     Directly approve driver profile.
     """
+    serializer_class = EmptySerializer
     allowed_roles = {AppAdmin.Role.SUPERVISOR, AppAdmin.Role.ADMIN, AppAdmin.Role.OPERATIONS, AppAdmin.Role.OWNER}
 
     def post(self, request, driver_id: int):

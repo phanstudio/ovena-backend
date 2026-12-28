@@ -16,7 +16,7 @@ from notifications.services import (
     mark_notification_read,
     mark_all_notifications_read,
 )
-from .models import DeviceToken
+from .models import DeviceToken, Notification
 
 
 class NotificationPagination(LimitOffsetPagination):
@@ -30,8 +30,11 @@ class BaseNotificationViewSet(
 ):
     pagination_class = NotificationPagination
     serializer_class = NotificationSerializer
+    queryset = Notification.objects.none()
 
     def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):
+            return Notification.objects.none()
         return get_user_notifications_queryset(self.request.user)
 
     def list(self, request, *args, **kwargs):

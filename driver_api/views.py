@@ -1,15 +1,19 @@
+from datetime import date as date_cls
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.pagination import LimitOffsetPagination
 from rest_framework.response import Response
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema # type: ignore
+from common.serializers import EmptySerializer
 
 from accounts.models import DriverAvailability
 from driver_api.serializers import (
     AnalysisPerformanceQuerySerializer,
     DriverAvailabilityUpdateSerializer,
+    DriverDailyEarningsSerializer,
     DriverDashboardSerializer,
     DriverProfileSerializer,
     EarningsSummarySerializer,
@@ -20,6 +24,7 @@ from driver_api.serializers import (
 )
 from driver_api.services import (
     create_withdrawal_request,
+    daily_earnings,
     earnings_summary,
     evaluate_withdrawal_eligibility,
     parse_range,
@@ -68,6 +73,7 @@ class DriverDashboardView(BaseDriverAPIView):
                 "current_balance": wallet.current_balance,
                 "available_balance": wallet.available_balance,
                 "pending_balance": wallet.pending_balance,
+                "today_earned": daily_earnings(driver)["total_earned"],
             },
             "active_order": active_order,
             "unread_notifications": get_unread_count(request.user),
@@ -143,7 +149,9 @@ class DriverProfileView(BaseDriverAPIView): # delete later
 
 
 class DriverAvailabilityView(BaseDriverAPIView):
-    @extend_schema(request=DriverAvailabilityUpdateSerializer)
+    serializer_class = DriverAvailabilityUpdateSerializer
+
+    @extend_schema(request=DriverAvailabilityUpdateSerializer, responses={200: OpenApiTypes.OBJECT})
     def put(self, request):
         driver = self.get_driver(request)
         serializer = DriverAvailabilityUpdateSerializer(data=request.data)
@@ -182,6 +190,8 @@ class DriverAvailabilityView(BaseDriverAPIView):
 
 
 class DriverEarningsSummaryView(BaseDriverAPIView):
+    serializer_class = EarningsSummarySerializer
+
     def get(self, request):
         driver = self.get_driver(request)
         range_key = request.query_params.get("range", "30d")
@@ -190,8 +200,41 @@ class DriverEarningsSummaryView(BaseDriverAPIView):
         return Response({"detail": "Earnings summary", "data": EarningsSummarySerializer(data).data})
 
 
+class DriverTodayEarningsView(BaseDriverAPIView):
+    """
+    GET /api/driver/earnings/today/?date=YYYY-MM-DD
+    Returns the driver's earnings and completed delivery count for today
+    (or for the specified local date).
+    """
+
+    serializer_class = DriverDailyEarningsSerializer
+
+    def get(self, request):
+        driver = self.get_driver(request)
+        raw_date = (request.query_params.get("date") or "").strip()
+        target_date = None
+        if raw_date:
+            try:
+                target_date = date_cls.fromisoformat(raw_date)
+            except ValueError:
+                return Response(
+                    {"error": "Invalid date format. Use YYYY-MM-DD."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        data = daily_earnings(driver=driver, target_date=target_date)
+        return Response(
+            {
+                "detail": "Daily earnings",
+                "data": self.get_serializer(data).data,
+            }
+        )
+
+
+@extend_schema(responses=LedgerEntrySerializer(many=True))
 class DriverEarningsHistoryView(BaseDriverAPIView):
     pagination_class = DriverLimitOffsetPagination
+    serializer_class = LedgerEntrySerializer
 
     def get(self, request):
         driver = self.get_driver(request)
@@ -202,6 +245,7 @@ class DriverEarningsHistoryView(BaseDriverAPIView):
 
 
 class DriverWithdrawEligibilityView(BaseDriverAPIView):
+    serializer_class = WithdrawalEligibilitySerializer
     def get(self, request):
         driver = self.get_driver(request)
         decision = evaluate_withdrawal_eligibility(driver=driver)
@@ -217,7 +261,9 @@ class DriverWithdrawEligibilityView(BaseDriverAPIView):
 
 class DriverWithdrawListCreateView(BaseDriverAPIView):
     pagination_class = DriverLimitOffsetPagination
+    serializer_class = WithdrawalRequestCreateSerializer
 
+    @extend_schema(responses=WithdrawalRequestSerializer(many=True))
     def get(self, request):
         driver = self.get_driver(request)
         qs = Withdrawal.objects.filter(user=driver.user).order_by("-requested_at")
@@ -253,6 +299,7 @@ class DriverWithdrawListCreateView(BaseDriverAPIView):
 
 
 class DriverWithdrawDetailView(BaseDriverAPIView):
+    serializer_class = WithdrawalRequestSerializer
     def get(self, request, withdrawal_id):
         driver = self.get_driver(request)
         withdrawal = get_object_or_404(Withdrawal, id=withdrawal_id, user=driver.user)
@@ -289,7 +336,9 @@ class DriverAnalysisPerformanceView(BaseDriverAPIView):
         return Response({"detail": "Performance analysis", "data": data})
 
 
+@extend_schema(responses={200: OpenApiTypes.OBJECT})
 class DriverIsApprovedView(BaseDriverAPIView):
+    serializer_class = EmptySerializer
     def get(self, request):
         driver = self.get_driver(request)
         data = {

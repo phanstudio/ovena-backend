@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from django.db import IntegrityError
 from django.db.models import Q
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.exceptions import NotFound, PermissionDenied
 from common.views import BaseAuthenticatedAPIView
@@ -21,19 +23,19 @@ from accounts.services.suspensions import (
 )
 
 
+@extend_schema(responses={200: OpenApiTypes.OBJECT})
 class MyPenaltyStatusView(BaseAuthenticatedAPIView):
     """
     GET /api/accounts/penalties/me/
     Intentionally allows suspended users so they can inspect their
     active restrictions, strike history, and submit appeals.
     """
+    serializer_class = PenaltySerializer
 
     def get(self, request):
         user = request.user
-        auth = request.auth if (request.auth and hasattr(request.auth, "get")) else None
-        active_profile = (auth.get("active_profile") if auth else None) or getattr(
-            request, "active_profile", None
-        )
+        auth = self.get_request_auth(request)
+        active_profile = self.get_active_profile(request)
         business_id = (auth.get("business_id") if auth else None) or resolve_business_id_for_user(
             user, active_profile
         )

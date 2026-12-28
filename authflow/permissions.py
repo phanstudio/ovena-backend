@@ -62,9 +62,9 @@ class IsNotSuspended(permissions.BasePermission):
             self.message = "Session expired. Please sign in again."
             return False
 
-        active_profile = (auth.get("active_profile") if auth else None) or getattr(
-            request, "active_profile", None
-        )
+        from common.views.base import extract_active_profile
+
+        active_profile = extract_active_profile(request)
         business_id = auth.get("business_id") if auth else None
         if business_id is None:
             business_id = resolve_business_id_for_user(user, active_profile)
@@ -136,7 +136,6 @@ class HasNoRestriction(permissions.BasePermission):
             if r in restrictions:
                 return False
         return True
-
 
 
 class IsCustomer(permissions.BasePermission):
@@ -222,4 +221,3 @@ class HasFeature(permissions.BasePermission):
 
         plan_features = get_all_features(plan_id)
         return self.check_feature(plan_features, required_feature)
-

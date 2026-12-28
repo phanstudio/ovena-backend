@@ -19,7 +19,7 @@ class LoginSerializer(serializers.Serializer):
     password = serializers.CharField()
 
 
-class AdminLoginSerializer(LoginSerializer):
+class BusiAdminLoginSerializer(LoginSerializer):
     ...
 
 

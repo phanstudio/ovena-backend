@@ -1,14 +1,17 @@
+from drf_spectacular.utils import extend_schema_serializer
 from rest_framework import serializers
 from menu.models import (
     Menu, MenuCategory, MenuItem, VariantGroup,
     VariantOption, MenuItemAddonGroup, MenuItemAddon
 )
 
+@extend_schema_serializer(component_name="BusinessVariantOption")
 class VariantOptionSerializer(serializers.ModelSerializer):
     class Meta:
         model = VariantOption
         fields = ["id", "name", "price_diff"]
 
+@extend_schema_serializer(component_name="BusinessVariantGroup")
 class VariantGroupSerializer(serializers.ModelSerializer):
     options = VariantOptionSerializer(many=True, read_only=True)
 
@@ -16,6 +19,7 @@ class VariantGroupSerializer(serializers.ModelSerializer):
         model = VariantGroup
         fields = ["id", "name", "is_required", "options"]
 
+@extend_schema_serializer(component_name="BusinessMenuItemAddon")
 class MenuItemAddonSerializer(serializers.ModelSerializer):
     name = serializers.SerializerMethodField()
     base_item_id = serializers.IntegerField(source="base_item.id", read_only=True)
@@ -32,10 +36,10 @@ class MenuItemAddonSerializer(serializers.ModelSerializer):
             "image"
         ]
     
-    def get_name(self, obj):
+    def get_name(self, obj) -> str:
         return obj.base_item.name
     
-    def get_is_available(self, obj):
+    def get_is_available(self, obj) -> bool:
         branch = self.context.get("branch")
 
         if not branch:
@@ -50,6 +54,7 @@ class MenuItemAddonSerializer(serializers.ModelSerializer):
 
         return True
 
+@extend_schema_serializer(component_name="BusinessMenuItemAddonGroup")
 class MenuItemAddonGroupSerializer(serializers.ModelSerializer):
     addons = MenuItemAddonSerializer(many=True, read_only=True)
 
@@ -57,6 +62,7 @@ class MenuItemAddonGroupSerializer(serializers.ModelSerializer):
         model = MenuItemAddonGroup
         fields = ["id", "name", "is_required", "max_selection", "addons"]
 
+@extend_schema_serializer(component_name="BusinessMenuItem")
 class MenuItemSerializer(serializers.ModelSerializer):
     variant_groups = VariantGroupSerializer(many=True, read_only=True)
     addon_groups = MenuItemAddonGroupSerializer(many=True, read_only=True)
@@ -77,7 +83,7 @@ class MenuItemSerializer(serializers.ModelSerializer):
             "addon_groups",
         ]
 
-    def get_is_available(self, obj):
+    def get_is_available(self, obj) -> bool:
         branch = self.context.get("branch")
 
         if not branch:
@@ -92,6 +98,7 @@ class MenuItemSerializer(serializers.ModelSerializer):
 
         return True
 
+@extend_schema_serializer(component_name="BusinessMenuCategory")
 class MenuCategorySerializer(serializers.ModelSerializer):
     items = MenuItemSerializer(many=True, read_only=True)
 

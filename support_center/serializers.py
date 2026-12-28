@@ -193,7 +193,7 @@ class AppAdminTicketListSerializer(TicketListSerializer):
     assigned_to = serializers.PrimaryKeyRelatedField(read_only=True)
     assigned_identifier = serializers.SerializerMethodField()
 
-    def get_assigned_identifier(self, obj):
+    def get_assigned_identifier(self, obj) -> str | None:
         if obj.assigned_to:
             return obj.assigned_to.email or str(obj.assigned_to.phone_number or "")
         return None
@@ -210,7 +210,7 @@ class AppAdminTicketDetailSerializer(TicketDetailSerializer):
     assigned_identifier = serializers.SerializerMethodField()
     created_by = serializers.PrimaryKeyRelatedField(read_only=True)
 
-    def get_assigned_identifier(self, obj):
+    def get_assigned_identifier(self, obj) -> str | None:
         if obj.assigned_to:
             return obj.assigned_to.email or str(obj.assigned_to.phone_number or "")
         return None

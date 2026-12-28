@@ -8,6 +8,9 @@ tracked the same way as the others.
 """
 from django.utils import timezone
 from rest_framework.response import Response
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, extend_schema
+from common.serializers import EmptySerializer
 from rest_framework import status
 
 from .serializers import (
@@ -418,12 +421,14 @@ class BusinessBVNVerificationView(BaseBuisAdminAPIView):
 
 # BusinessOnboardStatus
 # check onboarding to check if it was approved, add the conterpart to the admin section
+@extend_schema(responses={200: OpenApiTypes.OBJECT})
 class BusinessManualReviewStatusView(BaseBuisAdminAPIView):
     """
     GET /api/verify/business/manual-review/status/
     """
 
     REVIEW_DAYS = 4
+    serializer_class = EmptySerializer
 
     def get(self, request):
         business_admin = self.get_buisnessadmn(request)
@@ -468,7 +473,19 @@ class BusinessManualReviewStatusView(BaseBuisAdminAPIView):
         })
 
 
+@extend_schema(
+    parameters=[
+        OpenApiParameter(
+            name="business_admin_id",
+            type=OpenApiTypes.INT,
+            location=OpenApiParameter.PATH,
+        )
+    ],
+    request=OpenApiTypes.OBJECT,
+    responses={200: OpenApiTypes.OBJECT},
+)
 class AdminBusinessReviewDetailsView(BaseAppAdminAPIView):
+    serializer_class = EmptySerializer
     """
     GET   /api/verify/admin/business/<business_admin_id>/
     PATCH /api/verify/admin/business/<business_admin_id>/

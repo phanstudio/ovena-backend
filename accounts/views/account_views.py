@@ -1,5 +1,9 @@
-from rest_framework.views import APIView
 from rest_framework.generics import GenericAPIView
+from common.serializers import EmptySerializer
+from common.views import (
+    BaseAuthenticatedAPIView, BaseCustomerAPIView, BaseActiveAuthenticatedAPIView, 
+    BaseBusinessAdminAPIView, BaseAppAdminAPIView, AppAdminRoleGuardMixin
+)
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework import status
@@ -26,6 +30,7 @@ from authflow.services.jwt import issue_jwt_for_user_with_plan
 from authflow.authentication import CustomCustomerAuth, CustomBAdminAuth
 from authflow.permissions import IsBusinessAdmin
 from accounts.services.roles import get_user_roles
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, inline_serializer  # type: ignore
 from rest_framework import serializers as s
 from accounts.serializers import InS, OpS
@@ -48,9 +53,13 @@ from accounts.services.passwords import (
     set_profile_password,
 )
 from accounts.models import record_primary_agent_history
+from accounts.services.penalties import check_identity_banned
+from common.utils.deprecation import deprecated
+from django.conf import settings
 
-class UserProfileView(APIView):
-    permission_classes = [IsAuthenticated]
+@extend_schema(responses={200: OpenApiTypes.OBJECT})
+class UserProfileView(BaseAuthenticatedAPIView):
+    serializer_class = OpS.UserSerializer
 
     def get(self, request):
         user = request.user
@@ -121,10 +130,19 @@ class UserProfileView(APIView):
         )
 
 
+@deprecated(
+    "Developer-only unlimited hard delete endpoint; disabled when DEBUG=False. Use normal delete endpoints.",
+    remove_after="2027-01-01",
+)
 class Delete2AccountView(GenericAPIView):
     serializer_class = Delete2Serializer
 
     def delete(self, request):
+        if not settings.DEBUG:
+            return Response(
+                {"detail": "This endpoint is disabled."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         vd = serializer.validated_data
@@ -132,8 +150,9 @@ class Delete2AccountView(GenericAPIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-class DeleteAccountView(APIView):  # will change to a soft delete
-    permission_classes = [IsAuthenticated]
+@extend_schema(responses={204: None})
+class DeleteAccountView(BaseActiveAuthenticatedAPIView):  # will change to a soft delete, we need a profile delete
+    serializer_class = EmptySerializer
 
     def delete(self, request):
         user = request.user
@@ -148,9 +167,7 @@ class DeleteAccountView(APIView):  # will change to a soft delete
         )
     },
 )
-class LinkRequestCreateView(GenericAPIView):
-    authentication_classes = [CustomBAdminAuth]
-    permission_classes = [IsBusinessAdmin]
+class LinkRequestCreateView(BaseBusinessAdminAPIView):
     serializer_class = InS.LinkRequestSerializer
 
     def post(self, request):
@@ -374,8 +391,6 @@ class RegisterCustomer(GenericAPIView):
     serializer_class = CreateCustomerSerializer
 
     def post(self, request):
-        from accounts.services.penalties import check_identity_banned
-
         if check_identity_banned(
             phone=str(request.user.phone_number) if request.user.phone_number else None,
             email=request.data.get("email") or request.user.email,
@@ -402,9 +417,8 @@ class RegisterCustomer(GenericAPIView):
         )
 
 
-class UpdateCustomer(APIView):
-    authentication_classes = [CustomCustomerAuth]
-    permission_classes = [IsAuthenticated]
+class UpdateCustomer(BaseCustomerAPIView):
+    serializer_class = UpdateCustomerSerializer
 
     def put(self, request):
         serializer = UpdateCustomerSerializer(
@@ -426,13 +440,12 @@ class UpdateCustomer(APIView):
 @extend_schema(
     responses={
         200: inline_serializer(
-            "LinkRequestCreateResponse", fields={"otp": s.CharField()}
+            "AppAdminRequestCreateResponse", fields={"otp": s.CharField()}
         )
     },
 )
-class AppAdminRequestCreateView(GenericAPIView):
-    authentication_classes = [CustomBAdminAuth]
-    permission_classes = [IsBusinessAdmin]
+class AppAdminRequestCreateView(BaseAppAdminAPIView, AppAdminRoleGuardMixin):
+    allowed_roles = {AppAdmin.Role.ADMIN, AppAdmin.Role.OWNER}
     serializer_class = InS.AppAdminRequestSerializer
 
     def post(self, request):
@@ -613,24 +626,9 @@ class DriverLoginView(LoginView):
     def get_profile_type(self):
         return PROFILE_DRIVER
 
-    def post(self, request):
-        result, error = self.authenticate_user(request)
-        if error:
-            return error
-        
-        driver_profile = result["profile"]
-        
-        # if not driver_profile.is_approved:
-        #     return Response(
-        #         {"error": "Account pending approval"},
-        #         status=status.HTTP_403_FORBIDDEN
-        #     )
-
-        return self.return_jwt(result["user"])
-
 
 class BusinessAdminLoginView(LoginView):
-    serializer_class = InS.AdminLoginSerializer
+    serializer_class = InS.BusiAdminLoginSerializer
 
     def get_profile_type(self):
         return PROFILE_BUSINESS_ADMIN

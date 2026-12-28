@@ -105,10 +105,10 @@ REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
         'rest_framework_simplejwt.authentication.JWTAuthentication',
     ),
-    # 'DEFAULT_PERMISSION_CLASSES': (
-    #     'rest_framework.permissions.IsAuthenticated',
-    # ),
-    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    'DEFAULT_PERMISSION_CLASSES': (
+        'rest_framework.permissions.IsAuthenticated',
+    ),
+    "DEFAULT_SCHEMA_CLASS": "core.schema.OvenaAutoSchema",
 }
 
 SIMPLE_JWT = {
@@ -432,6 +432,45 @@ SPECTACULAR_SETTINGS = {
         }
     },
     "SWAGGER_UI_SETTINGS": {"persistAuthorization": True},
+    "ENUM_NAME_OVERRIDES": {
+        "SubscriptionAudienceEnum": (
+            ("customer", "Customer"),
+            ("business", "Business"),
+            ("none", "None"),
+        ),
+        "NotificationAudienceEnum": (
+            "all",
+            "customers",
+            "drivers",
+            "businesses",
+            "business_admins",
+            "business_staff",
+            "admins",
+        ),
+        "BranchComplaintTypeEnum": "ratings.models.base.BranchComplaintType.choices",
+        "DriverComplaintTypeEnum": "ratings.models.base.DriverComplaintType.choices",
+        "BranchDeliveryMethodEnum": (
+            ("instant", "Instant"),
+            ("scheduled", "Scheduled"),
+        ),
+        "PointsEventTypeEnum": "points.models.PointsLedgerEntry.EVENT_CHOICES",
+        "DriverGenderEnum": (
+            ("male", "Male"),
+            ("female", "Female"),
+            ("other", "Other"),
+            ("na", "Prefer not to say"),
+        ),
+        "SupportTicketOwnerRoleEnum": "support_center.models.SupportTicket.OWNER_CHOICES",
+        "CouponScopeEnum": "coupons_discount.models.models.Coupons.SCOPE_CHOICES",
+        "OrderStatusEnum": "menu.models.enums.OrderStatus.choices",
+        "SupportTicketStatusEnum": "support_center.models.SupportTicket.STATUS_CHOICES",
+        "ImageAssetStatusEnum": "image.models.ImageAsset.STATUS_CHOICES",
+        "ApprovalDecisionStatusEnum": ("approved", "rejected"),
+        "BusinessPinResetStatusEnum": "accounts.models.security.BusinessPinResetRequest.STATUS_CHOICES",
+        "WithdrawalStatusEnum": "payments.models.models.Withdrawal.STATUS_CHOICES",
+        "WithdrawalStrategyEnum": "payments.models.models.Withdrawal.STRATEGY_CHOICES",
+        "BusinessWithdrawalStrategyEnum": ("batch", "realtime"),
+    },
 }
 
 # Password validation
@@ -462,14 +501,14 @@ ANYMAIL = {
 }
 
 ## emails
-PRODUCT_NAME = "ovena-delivery"
-WEBSITE_URL = "https://ovena-delivery.com/"
-EMAIL_LOGO_URL = "https://pub-db5f714a040140489df7a6fc1372c2ab.r2.dev/ovena/images/logo%204.png" 
+PRODUCT_NAME = env("PRODUCT_NAME", default="ovena-logistics")
+WEBSITE_URL = env("WEBSITE_URL", default="https://www.ovenalogistics.com/")
+EMAIL_LOGO_URL = env("EMAIL_LOGO_URL", default="https://pub-db5f714a040140489df7a6fc1372c2ab.r2.dev/ovena/images/logo%204.png") 
 
 EMAIL_BRANDING = {
-    "PRODUCT_NAME":  "ovena-delivery",
-    "WEBSITE_URL": "https://ovena-delivery.com/",
-    "LOGO_URL": "https://pub-db5f714a040140489df7a6fc1372c2ab.r2.dev/ovena/images/logo%204.png"
+    "PRODUCT_NAME":  PRODUCT_NAME,
+    "WEBSITE_URL": WEBSITE_URL,
+    "LOGO_URL": EMAIL_LOGO_URL
     # "SUPPORT_EMAIL"
 }
 

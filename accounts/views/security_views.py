@@ -1,17 +1,27 @@
 from django.db import transaction
 from django.core.cache import cache
 from django.contrib.auth import get_user_model
-from rest_framework import status, serializers
-from rest_framework.views import APIView
-from rest_framework.permissions import IsAuthenticated
+from rest_framework import status
 from rest_framework.response import Response
+from common.views import BaseAuthenticatedAPIView, BaseCustomerAPIView
+from accounts.serializers.security import (
+    ConfirmChangeEmailSerializer,
+    ConfirmChangePhoneSerializer,
+    CustomerChangePinSerializer,
+    CustomerPinStatusSerializer,
+    CustomerResetPinConfirmSerializer,
+    CustomerResetPinRequestSerializer,
+    CustomerSetPinSerializer,
+    RequestChangeEmailSerializer,
+    RequestChangePhoneSerializer,
+    SetPasswordSerializer,
+)
 
 from authflow.services import OTPManager, OTPInvalidError
 from common.otp import OTPPurpose
 from common.otp.service import MultiChannelOTPService
 from payments.models import UserAccount
 from accounts.services.security_guards import (
-    validate_pin_format,
     is_pin_locked,
     record_failed_pin_attempt,
     clear_pin_attempts,
@@ -103,19 +113,17 @@ def verify_actor_intent(user, request) -> tuple[bool, Response | None]:
 # 1. PHONE NUMBER 2-STEP GUARDED FLOW
 # ─────────────────────────────────────────────────────────────────────────────
 
-class RequestChangePhoneView(APIView):
+class RequestChangePhoneView(BaseAuthenticatedAPIView):
     """
     POST /api/accounts/security/change-phone/request/
     Step 1: Authenticate with password, PIN, or current email OTP, supply new phone number, receive OTP.
     """
-    permission_classes = [IsAuthenticated]
+    serializer_class = RequestChangePhoneSerializer
 
     def post(self, request):
         user = request.user
-        new_phone = request.data.get("new_phone_number")
-
-        if not new_phone:
-            return Response({"error": "new_phone_number is required."}, status=status.HTTP_400_BAD_REQUEST)
+        vd = self.get_validated_data()
+        new_phone = str(vd["new_phone_number"]).strip()
 
         # Authenticate intent
         ok, err_resp = verify_actor_intent(user, request)
@@ -139,20 +147,18 @@ class RequestChangePhoneView(APIView):
         return Response({"message": f"Verification code sent to {new_phone}."})
 
 
-class ConfirmChangePhoneView(APIView):
+class ConfirmChangePhoneView(BaseAuthenticatedAPIView):
     """
     POST /api/accounts/security/change-phone/confirm/
     Step 2: Submit OTP received on the new phone number to complete the update.
     """
-    permission_classes = [IsAuthenticated]
+    serializer_class = ConfirmChangePhoneSerializer
 
     def post(self, request):
         user = request.user
-        new_phone = request.data.get("new_phone_number")
-        otp_code = request.data.get("otp_code")
-
-        if not new_phone or not otp_code:
-            return Response({"error": "new_phone_number and otp_code are required."}, status=status.HTTP_400_BAD_REQUEST)
+        vd = self.get_validated_data()
+        new_phone = str(vd["new_phone_number"]).strip()
+        otp_code = vd["otp_code"]
 
         pending_phone = cache.get(f"pending_phone_change:{user.id}")
         if pending_phone is not None and str(pending_phone).strip() != str(new_phone).strip():
@@ -193,22 +199,17 @@ class ConfirmChangePhoneView(APIView):
 # 2. EMAIL 2-STEP GUARDED FLOW
 # ─────────────────────────────────────────────────────────────────────────────
 
-class RequestChangeEmailView(APIView):
+class RequestChangeEmailView(BaseAuthenticatedAPIView):
     """
     POST /api/accounts/security/change-email/request/
     Step 1: Authenticate with password or current PIN, supply new email, receive OTP.
     """
-    permission_classes = [IsAuthenticated]
+    serializer_class = RequestChangeEmailSerializer
 
     def post(self, request):
         user = request.user
-        new_email = request.data.get("new_email")
-        password = request.data.get("password")
-
-        if not new_email:
-            return Response({"error": "new_email is required."}, status=status.HTTP_400_BAD_REQUEST)
-
-        new_email = new_email.strip().lower()
+        vd = self.get_validated_data()
+        new_email = vd["new_email"]
 
         # Authenticate intent
         ok, err_resp = verify_actor_intent(user, request)
@@ -231,22 +232,18 @@ class RequestChangeEmailView(APIView):
         return Response({"message": f"Verification code sent to {new_email}."})
 
 
-class ConfirmChangeEmailView(APIView):
+class ConfirmChangeEmailView(BaseAuthenticatedAPIView):
     """
     POST /api/accounts/security/change-email/confirm/
     Step 2: Submit OTP received on the new email to complete the update.
     """
-    permission_classes = [IsAuthenticated]
+    serializer_class = ConfirmChangeEmailSerializer
 
     def post(self, request):
         user = request.user
-        new_email = request.data.get("new_email")
-        otp_code = request.data.get("otp_code")
-
-        if not new_email or not otp_code:
-            return Response({"error": "new_email and otp_code are required."}, status=status.HTTP_400_BAD_REQUEST)
-
-        new_email = new_email.strip().lower()
+        vd = self.get_validated_data()
+        new_email = vd["new_email"]
+        otp_code = vd["otp_code"]
 
         pending_email = cache.get(f"pending_email_change:{user.id}")
         if pending_email is not None and str(pending_email).strip().lower() != new_email:
@@ -287,12 +284,13 @@ class ConfirmChangeEmailView(APIView):
 # 3. TRANSACTION PIN FULL CRUD FOR CUSTOMER / USER ACCOUNT
 # ─────────────────────────────────────────────────────────────────────────────
 
-class CustomerPinStatusView(APIView):
+class CustomerPinStatusView(BaseCustomerAPIView):
     """
     GET /api/customer/pin/status/
     Returns whether PIN is set, lock status, and cooldown status.
     """
-    permission_classes = [IsAuthenticated]
+    allow_suspended = True
+    serializer_class = CustomerPinStatusSerializer
 
     def get(self, request):
         user = request.user
@@ -302,70 +300,50 @@ class CustomerPinStatusView(APIView):
         locked, remaining_lock = is_pin_locked(user.id)
         cooldown_active, remaining_cooldown = is_security_cooldown_active(user)
 
-        return Response({
+        serializer = self.get_serializer({
             "has_pin": has_pin,
             "is_locked": locked,
             "lockout_remaining_seconds": remaining_lock,
             "withdrawal_cooldown_active": cooldown_active,
             "cooldown_remaining_seconds": remaining_cooldown,
         })
+        return Response(serializer.data)
 
 
-class CustomerSetPinView(APIView):
+class CustomerSetPinView(BaseCustomerAPIView):
     """
     POST /api/customer/pin/set/
     Initial creation of a 4-digit transaction PIN.
     """
-    permission_classes = [IsAuthenticated]
+    serializer_class = CustomerSetPinSerializer
 
     def post(self, request):
         user = request.user
-        if hasattr(user, "business_admin") or hasattr(user, "driver_profile"):
-            return Response(
-                {"error": "This endpoint is restricted to customer accounts. Business administrators and drivers manage credentials in their dedicated portals."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
 
         account, _ = UserAccount.objects.get_or_create(user=user)
 
         if account.has_transaction_pin:
             return Response({"error": "PIN is already set. Use change-pin to update it."}, status=status.HTTP_400_BAD_REQUEST)
 
-        pin = request.data.get("pin")
-        confirm_pin = request.data.get("confirm_pin")
+        vd = self.get_validated_data()
+        pin = vd["pin"]
 
-        if not pin or not confirm_pin:
-            return Response({"error": "pin and confirm_pin are required."}, status=status.HTTP_400_BAD_REQUEST)
-
-        if str(pin) != str(confirm_pin):
-            return Response({"error": "PINs do not match."}, status=status.HTTP_400_BAD_REQUEST)
-
-        try:
-            validate_pin_format(pin)
-        except serializers.ValidationError as e:
-            return Response({"error": e.detail[0] if isinstance(e.detail, list) else str(e.detail)}, status=status.HTTP_400_BAD_REQUEST)
-
-        account.set_transaction_pin(str(pin))
+        account.set_transaction_pin(pin)
         account.save(update_fields=["transaction_pin_hash"])
         clear_pin_attempts(user.id)
 
         return Response({"message": "Transaction PIN created successfully."}, status=status.HTTP_201_CREATED)
 
 
-class CustomerChangePinView(APIView):
+class CustomerChangePinView(BaseCustomerAPIView):
     """
     PUT /api/customer/pin/change/
     Change an existing transaction PIN using current PIN.
     """
-    permission_classes = [IsAuthenticated]
+    serializer_class = CustomerChangePinSerializer
 
     def put(self, request):
         user = request.user
-        if hasattr(user, "business_admin") or hasattr(user, "driver_profile"):
-            return Response(
-                {"error": "This endpoint is restricted to customer accounts. Business administrators and drivers manage credentials in their dedicated portals."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
 
         locked, rem = is_pin_locked(user.id)
         if locked:
@@ -375,30 +353,16 @@ class CustomerChangePinView(APIView):
         if not account or not account.has_transaction_pin:
             return Response({"error": "No PIN set yet. Use set-pin first."}, status=status.HTTP_400_BAD_REQUEST)
 
-        current_pin = request.data.get("current_pin")
-        new_pin = request.data.get("new_pin")
-        confirm_pin = request.data.get("confirm_pin")
-
-        if not current_pin or not new_pin or not confirm_pin:
-            return Response({"error": "current_pin, new_pin, and confirm_pin are required."}, status=status.HTTP_400_BAD_REQUEST)
+        vd = self.get_validated_data()
+        current_pin = vd["current_pin"]
+        new_pin = vd["new_pin"]
 
         if not account.check_transaction_pin(str(current_pin)):
             attempts = record_failed_pin_attempt(user.id, ip_address=request.META.get("REMOTE_ADDR"))
             remaining = max(0, 5 - attempts)
             return Response({"error": f"Incorrect current PIN. {remaining} attempt(s) remaining."}, status=status.HTTP_400_BAD_REQUEST)
 
-        if str(new_pin) != str(confirm_pin):
-            return Response({"error": "New PINs do not match."}, status=status.HTTP_400_BAD_REQUEST)
-
-        if str(new_pin) == str(current_pin):
-            return Response({"error": "New PIN cannot be identical to current PIN."}, status=status.HTTP_400_BAD_REQUEST)
-
-        try:
-            validate_pin_format(new_pin)
-        except serializers.ValidationError as e:
-            return Response({"error": e.detail[0] if isinstance(e.detail, list) else str(e.detail)}, status=status.HTTP_400_BAD_REQUEST)
-
-        account.set_transaction_pin(str(new_pin))
+        account.set_transaction_pin(new_pin)
         account.save(update_fields=["transaction_pin_hash"])
         clear_pin_attempts(user.id)
         set_security_cooldown(user, hours=24, reason="Transaction PIN changed", ip_address=request.META.get("REMOTE_ADDR"))
@@ -406,25 +370,18 @@ class CustomerChangePinView(APIView):
         return Response({"message": "Transaction PIN updated successfully. 24-hour security cooldown applied to withdrawals."})
 
 
-class CustomerResetPinRequestView(APIView):
+class CustomerResetPinRequestView(BaseCustomerAPIView):
     """
     POST /api/customer/pin/reset/request/
     Step 1 of PIN reset: Send OTP to customer's registered phone or email, with SMS-to-email fallback.
     """
-    permission_classes = [IsAuthenticated]
+    serializer_class = CustomerResetPinRequestSerializer
 
     def post(self, request):
         user = request.user
-        if hasattr(user, "business_admin") or hasattr(user, "driver_profile"):
-            return Response(
-                {"error": "This endpoint is restricted to customer accounts. Business administrators and drivers manage credentials in their dedicated portals."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
 
-        channel = request.data.get("channel", "phone")
-
-        if channel not in ("phone", "email"):
-            return Response({"error": "Channel must be 'phone' or 'email'."}, status=status.HTTP_400_BAD_REQUEST)
+        vd = self.get_validated_data()
+        channel = vd.get("channel", "phone")
 
         phone_num = get_phone_number(user)
         email_addr = (user.email or "").strip().lower()
@@ -452,35 +409,19 @@ class CustomerResetPinRequestView(APIView):
         return Response({"message": f"PIN reset verification code sent to your registered {delivery.get('channel_used')}."})
 
 
-class CustomerResetPinConfirmView(APIView):
+class CustomerResetPinConfirmView(BaseCustomerAPIView):
     """
     POST /api/customer/pin/reset/confirm/
     Step 2 of PIN reset: Verify OTP and set new transaction PIN.
     """
-    permission_classes = [IsAuthenticated]
+    serializer_class = CustomerResetPinConfirmSerializer
 
     def post(self, request):
         user = request.user
-        if hasattr(user, "business_admin") or hasattr(user, "driver_profile"):
-            return Response(
-                {"error": "This endpoint is restricted to customer accounts. Business administrators and drivers manage credentials in their dedicated portals."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
 
-        otp_code = request.data.get("otp_code")
-        new_pin = request.data.get("new_pin")
-        confirm_pin = request.data.get("confirm_pin")
-
-        if not otp_code or not new_pin or not confirm_pin:
-            return Response({"error": "otp_code, new_pin, and confirm_pin are required."}, status=status.HTTP_400_BAD_REQUEST)
-
-        if str(new_pin) != str(confirm_pin):
-            return Response({"error": "New PINs do not match."}, status=status.HTTP_400_BAD_REQUEST)
-
-        try:
-            validate_pin_format(new_pin)
-        except serializers.ValidationError as e:
-            return Response({"error": e.detail[0] if isinstance(e.detail, list) else str(e.detail)}, status=status.HTTP_400_BAD_REQUEST)
+        vd = self.get_validated_data()
+        otp_code = vd["otp_code"]
+        new_pin = vd["new_pin"]
 
         try:
             verified_id = OTPManager.verify(
@@ -511,14 +452,14 @@ class CustomerResetPinConfirmView(APIView):
 # 4. INITIAL PASSWORD SETUP FOR OAUTH / PASSWORDLESS USERS
 # ─────────────────────────────────────────────────────────────────────────────
 
-class SetPasswordView(APIView):
+class SetPasswordView(BaseAuthenticatedAPIView):
     """
     POST /api/accounts/security/set-password/
     Allows OAuth or passwordless users (who currently have no password set)
     to establish an initial account password.
     Requires actor intent verification (via current PIN or current email OTP).
     """
-    permission_classes = [IsAuthenticated]
+    serializer_class = SetPasswordSerializer
 
     def post(self, request):
         user = request.user
@@ -529,12 +470,8 @@ class SetPasswordView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        new_password = request.data.get("new_password")
-        if not new_password or len(str(new_password)) < 8:
-            return Response(
-                {"error": "new_password is required and must be at least 8 characters."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        vd = self.get_validated_data()
+        new_password = vd["new_password"]
 
         ok, err_resp = verify_actor_intent(user, request)
         if not ok:

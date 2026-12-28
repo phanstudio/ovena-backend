@@ -226,7 +226,7 @@ def test_driver_onboarding_rejection_status_and_retry():
 
     factory = APIRequestFactory()
     req = factory.get("/api/accounts/driver/onboarding/status/")
-    force_authenticate(req, user=user)
+    force_authenticate(req, user=user, token={"active_profile": "driver"})
 
     res = OnboardingStatusView.as_view()(req)
     assert res.status_code == 200
@@ -346,7 +346,7 @@ def test_driver_phase_2_face_match_pipeline(mock_match, mock_bvn, mock_nin, mock
         },
         format="multipart",
     )
-    force_authenticate(req, user=user)
+    force_authenticate(req, user=user, token={"active_profile": "driver"})
 
     res = OnboardingPhase2View.as_view()(req)
     assert res.status_code == 200

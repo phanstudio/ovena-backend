@@ -1,3 +1,5 @@
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
@@ -32,6 +34,7 @@ ANALYTICS_ALLOWED_ROLES = {
 class _BaseAdminAnalyticsView(BaseAppAdminAPIView, _AppAdminRoleGuardMixin):
     allowed_roles = ANALYTICS_ALLOWED_ROLES
     pagination_class = StandardResultsSetPagination
+    serializer_class = PeriodQuerySerializer
 
     def _parse_period_params(self, request, *, default_period: str = "1m"):
         params = {
@@ -70,6 +73,7 @@ class _BaseAdminAnalyticsView(BaseAppAdminAPIView, _AppAdminRoleGuardMixin):
         return Response(payload)
 
 
+@extend_schema(parameters=[PeriodQuerySerializer], responses={200: OpenApiTypes.OBJECT})
 class AdminSalesOrderAnalysisView(_BaseAdminAnalyticsView):
     """
     GET /api/admin/analytics/sales-orders/
@@ -126,6 +130,7 @@ class AdminSalesStatementView(_BaseAdminAnalyticsView):
         return Response({"period": period_meta, "results": serializer.data})
 
 
+@extend_schema(parameters=[PeriodQuerySerializer], responses={200: OpenApiTypes.OBJECT})
 class AdminMostOrderedFoodView(_BaseAdminAnalyticsView):
     """
     GET /api/admin/analytics/most-ordered-food/
@@ -152,6 +157,7 @@ class AdminMostOrderedFoodView(_BaseAdminAnalyticsView):
         )
 
 
+@extend_schema(parameters=[PeriodQuerySerializer], responses={200: OpenApiTypes.OBJECT})
 class AdminOperationalHealthView(_BaseAdminAnalyticsView):
     """
     GET /api/admin/analytics/operational-health/
@@ -164,6 +170,7 @@ class AdminOperationalHealthView(_BaseAdminAnalyticsView):
         return Response(get_operational_health(window))
 
 
+@extend_schema(parameters=[PeriodQuerySerializer], responses={200: OpenApiTypes.OBJECT})
 class AdminTopRidersView(_BaseAdminAnalyticsView):
     """
     GET /api/admin/analytics/top-riders/?period=1m&sort_by=deliveries|earnings|rating
@@ -190,6 +197,7 @@ class AdminTopRidersView(_BaseAdminAnalyticsView):
         )
 
 
+@extend_schema(parameters=[PeriodQuerySerializer], responses={200: OpenApiTypes.OBJECT})
 class AdminTopCustomersView(_BaseAdminAnalyticsView):
     """
     GET /api/admin/analytics/top-customers/?period=1m&sort_by=spend|orders
@@ -216,6 +224,7 @@ class AdminTopCustomersView(_BaseAdminAnalyticsView):
         )
 
 
+@extend_schema(parameters=[PeriodQuerySerializer], responses={200: OpenApiTypes.OBJECT})
 class AdminTopBusinessesView(_BaseAdminAnalyticsView):
     """
     GET /api/admin/analytics/top-businesses/?period=1m&sort_by=revenue|orders|rating
