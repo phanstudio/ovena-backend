@@ -16,6 +16,7 @@ from common.phone.services import (
     send_otp_sms,
     send_regular_sms,
     verify_otp,
+    PIN_LENGTH,
 )
 from .exceptions import (
     OTPDeliveryError,
@@ -287,7 +288,7 @@ class OTPManager:
     def _mint_and_store(identifier, *, purpose: str) -> tuple[str, str]:
         norm_purpose = OTPPurpose.normalize(purpose)
         for _ in range(5):
-            code = _generate_code()
+            code = _generate_code(PIN_LENGTH)
             key = _lookup_key(norm_purpose, code)
             sig = sign_otp_purpose(norm_purpose, identifier, code)
             record = {
