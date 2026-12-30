@@ -8,6 +8,7 @@ agent.md
 *.so
 
 */depeciated/
+celerybeat-schedule*
 
 tools/
 
