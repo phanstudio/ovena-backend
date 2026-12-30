@@ -693,7 +693,6 @@ class RestaurantPaymentReceiverView(BaseBuisAdminAPIView):
 
 class BusinessWalletWithdrawalRequestSerializer(serializers.Serializer):
     amount_kobo = serializers.IntegerField(min_value=1)
-    strategy = serializers.ChoiceField(choices=["batch", "realtime"], required=False)
     transaction_pin = serializers.CharField(required=False, allow_blank=True)
 
 
@@ -719,14 +718,15 @@ class BusinessWalletBalanceView(BaseBuisAdminAPIView):
 class BusinessWalletWithdrawalView(BaseBuisAdminAPIView):
     serializer_class = BusinessWalletWithdrawalRequestSerializer
     def post(self, request):
-        business_admin = get_object_or_404(BusinessAdmin, user=request.user)
-        amount_kobo = request.data.get("amount_kobo")
+        business_admin = self.get_business_admin(request=request)
+        
         idempotency_key = request.headers.get("Idempotency-Key")
-        strategy = request.data.get(
-            "strategy", settings.PAYMENTS_PAYOUT_STRATEGY_DEFAULT
-        )
         request_id = request.headers.get("X-Request-ID", "")
-        transaction_pin = str(request.data.get("transaction_pin", "")).strip()
+
+        vd = self.get_validated_data(data=request.data)
+        amount_kobo = vd.get("amount_kobo")
+        transaction_pin = str(vd.get("transaction_pin", "")).strip()
+        strategy = settings.PAYMENTS_PAYOUT_STRATEGY_DEFAULT
 
         if not amount_kobo:
             return Response(
