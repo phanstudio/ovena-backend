@@ -3,7 +3,7 @@
 no oerating hours means closed always
 
 sale_service
-we need to update it an error in the reffreal getting the user
+we need to update it an error in the reffreal getting the userz
 
 no error handeling for the order flow
 partically the payments, and the driver assignments
