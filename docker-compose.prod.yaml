@@ -1,0 +1,106 @@
+services:
+  web:
+    build: .
+    env_file: .env
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+    environment:
+      DJANGO_SETTINGS_MODULE: core.settings
+      PYTHONUNBUFFERED: "1"
+    networks:
+      - dokploy-network
+      - default
+
+  celery:
+    build: .
+    env_file: .env
+    restart: unless-stopped
+    command: celery -A core worker -l info --concurrency=2
+    depends_on:
+      redis:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+    entrypoint: []
+    environment:
+      DJANGO_SETTINGS_MODULE: core.settings
+      PYTHONUNBUFFERED: "1"
+    networks:
+      - default
+
+  celery-beat:
+    build: .
+    env_file: .env
+    restart: unless-stopped
+    command: celery -A core beat -l info
+    depends_on:
+      redis:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+    entrypoint: []
+    environment:
+      DJANGO_SETTINGS_MODULE: core.settings
+      PYTHONUNBUFFERED: "1"
+    networks:
+      - default
+
+  # Optional: Uncomment when you want Celery monitoring on a subdomain (e.g. flower.ovenalogistics.com -> port 5555)
+  # flower:
+  #   build: .
+  #   env_file: .env
+  #   restart: unless-stopped
+  #   command: celery -A core flower --port=5555 --basic_auth=${FLOWER_USER}:${FLOWER_PASSWORD}
+  #   depends_on:
+  #     redis:
+  #       condition: service_healthy
+  #   entrypoint: []
+  #   environment:
+  #     DJANGO_SETTINGS_MODULE: core.settings
+  #     PYTHONUNBUFFERED: "1"
+  #   networks:
+  #     - dokploy-network
+  #     - default
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - default
+
+  db:
+    image: postgis/postgis:16-3.4
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ovena}
+      POSTGRES_USER: ${POSTGRES_USER:-ovena}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ovena} -d ${POSTGRES_DB:-ovena} -h localhost -p 5432"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    networks:
+      - default
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  dokploy-network:
+    external: true
